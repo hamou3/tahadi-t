@@ -163,6 +163,7 @@ export const sendSupabasePartyMessage = createServerFn({ method: "POST" })
     }
 
     const text = data.text.replace(/\\s+/g, " ").trim().slice(0, 140);
+    if (!text) return { ok: false, error: "اكتب رسالة الأول." };
     const { error } = await client.from("party_messages").insert({
       party_id: data.partyId,
       scope: data.scope,
