@@ -102,3 +102,17 @@ These functions explicitly use the Supabase request middleware and visitor JWT. 
 The profile functions assume the new Supabase identity UUID is the owner key in `player_profiles.user_id`; no Base44 identity mapping or historical data import is performed.
 
 - `src/lib/SupabaseAuthContext.jsx` now resolves a Supabase session into the app-facing user shape by reading the caller's own `app_users` and `player_profiles` rows. It never trusts auth metadata for the admin role. This provider remains staged and is not yet mounted by `src/routes/__root.jsx`.
+
+
+## Server-side privileged database foundation
+
+`src/lib/supabase-admin.server.js` provides a server-only Supabase client factory for the staged game-data port.
+
+- It reads `SUPABASE_SECRET_KEY` from the Cloudflare Workers runtime binding (`cloudflare:workers`), at function-call time.
+- It uses the public project URL but never reads or exposes the secret through a `VITE_*` variable.
+- It creates a non-persistent client; it does not reuse a visitor session.
+- The secret key bypasses RLS. **Do not call this factory until the server handler has authenticated the caller and checked room membership, role, ownership, and action-specific permissions.** Do not return raw rows containing private game state to clients.
+
+The current auth bootstrap creates `app_users.id = auth.users.id::text`, and the profile migration keys new `player_profiles.user_id` values to that same UUID string. This is the canonical app identity for newly registered Supabase users. Keep the separate `auth_user_id` relation for verified authentication; do not trust a client-supplied user ID.
+
+This is only the privileged client foundation. Existing Base44 server functions and the global Base44 auth provider remain active. No game function has been switched, and no production cutover is implied by this file.
