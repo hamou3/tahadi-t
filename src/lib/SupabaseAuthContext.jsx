@@ -37,12 +37,13 @@ export function SupabaseAuthProvider({ children }) {
 
     if (appUserError) throw appUserError;
     if (profileError) throw profileError;
+    if (!appUser) throw new Error("Application profile is not provisioned.");
 
     const resolved = {
       ...authUser,
       ...(appUser || {}),
       ...(profile || {}),
-      id: authUser.id,
+      id: appUser.id,
       auth_user_id: authUser.id,
       email: authUser.email,
       role: appUser?.role === "admin" ? "admin" : "user",
