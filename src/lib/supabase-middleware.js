@@ -4,21 +4,20 @@ import { createSupabaseRequestClient, getSupabase } from "@/lib/supabase-client"
 
 /**
  * Adds a request-scoped Supabase client to server functions.
- * The browser forwards only its Supabase access token; the server verifies it
- * with auth.getUser() before exposing the authenticated user to the handler.
- * RLS remains the authorization boundary for every database operation.
+ * Supabase uses its own header so it can coexist with the legacy Base44
+ * Authorization header installed globally by src/start.js during migration.
  */
 export const supabaseMiddleware = createMiddleware({ type: "function" })
   .client(async ({ next }) => {
     const { data, error } = await getSupabase().auth.getSession();
     if (error) throw error;
     const token = data.session?.access_token;
-    return next({ headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    return next({ headers: token ? { "x-supabase-authorization": `Bearer ${token}` } : {} });
   })
   .server(async ({ next }) => {
     const request = getRequest();
-    const authorization = request.headers.get("authorization") || "";
-    const token = /^Bearer\s+(.+)$/i.exec(authorization)?.[1] || null;
+    const authorization = request.headers.get("x-supabase-authorization") || "";
+    const token = /^Bearer\\s+(.+)$/i.exec(authorization)?.[1] || null;
     const supabase = createSupabaseRequestClient(token);
     let supabaseUser = null;
 
@@ -42,8 +41,6 @@ export const requireSupabaseUser = createMiddleware({ type: "function" }).server
   }
 
   // Resolve the canonical application identity from the server-managed row.
-  // The current bootstrap creates app_users.id from auth.users.id::text, but
-  // handlers must use the app row rather than assuming auth IDs are app IDs.
   const { data: appUser, error } = await context.supabase
     .from("app_users")
     .select("id, auth_user_id, email, full_name, display_name, avatar_url, role")
