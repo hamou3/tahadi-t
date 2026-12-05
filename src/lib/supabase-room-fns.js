@@ -98,6 +98,285 @@ export const getSupabaseRoomLobby = createServerFn({ method: "POST" })
   });
 
 
+
+/**
+ * Supabase-native room state reader. Private records are fetched only after
+ * verified membership and projected according to the member's assigned role.
+ * It is read-only apart from this member's presence heartbeat.
+ */
+export const getSupabaseRoomState = createServerFn({ method: "POST" })
+  .middleware(requireSupabaseSession)
+  .validator(z.object({ roomId: z.string().trim().min(1).max(128) }))
+  .handler(async ({ data, context }) => {
+    const { actor, room, player: me } = await getSupabaseRoomAccess(context, data.roomId);
+    const client = createSupabaseAdminClient();
+    const results = await Promise.all([
+      client.from("room_players").select("id,user_id,name,avatar_url,team,slot,is_host,is_captain,is_referee,is_saboteur,is_bot,bot_level,bot_avatar,bot_style,piece_hidden_until,last_seen,joined_at").eq("room_id", room.id).order("joined_at", { ascending: true }),
+      client.from("submissions").select("id,round_index,team,user_id,player_name,challenge_id,answer,is_correct,elapsed_sec,penalty_sec,created_date").eq("room_id", room.id),
+      client.from("power_uses").select("id,round_index,team,power,effect").eq("room_id", room.id),
+      client.from("match_results").select("id,team,team_label,player_names,total_time_sec,correct_count,wrong_count,penalty_sec,is_winner").eq("room_id", room.id),
+      client.from("match_events").select("id,round_index,kind,message,actor_user_id,actor_name,team,created_date").eq("room_id", room.id).order("created_date", { ascending: false }).limit(40),
+    ]);
+    for (const result of results) if (result.error) throw result.error;
+    const players = results[0].data || [];
+    const submissions = results[1].data || [];
+    const powerRows = results[2].data || [];
+    const stored = results[3].data || [];
+    const events = results[4].data || [];
+    const now = Date.now();
+    if (now - new Date(me.last_seen || 0).getTime() > 10000) {
+      const { error } = await client.from("room_players").update({ last_seen: new Date(now).toISOString() }).eq("id", me.id);
+      if (error) throw error;
+    }
+    const teamLabel = (team) => String((team === "A" ? room.team_a_name : room.team_b_name) || "").trim() ||
+      (team === "A" ? "الفريق البنفسجي" : "الفريق الأزرق");
+    const ordered = [...players].sort((a, b) => {
+      const order = { A: 0, B: 1, none: 2 };
+      return (order[a.team] ?? 2) - (order[b.team] ?? 2) || new Date(a.joined_at || 0) - new Date(b.joined_at || 0);
+    });
+    const state = {
+      room: {
+        id: room.id, code: room.code, status: room.status, teamSize: Number(room.team_size || 2),
+        rounds: Number(room.rounds || 5), currentRound: Number(room.current_round || 0),
+        totalRounds: Number(room.total_rounds || 0), roundStartedAt: room.round_started_at || "",
+        roundDurationSec: Number(room.round_duration_sec || 0), timerMode: room.timer_mode === "open" ? "open" : "timed",
+        powersEnabled: !!room.powers_enabled, saboteurEnabled: !!room.saboteur_enabled,
+        refereeEnabled: !!room.referee_enabled, refereeName: players.find((p) => p.is_referee)?.name || "",
+        teamNames: { A: teamLabel("A"), B: teamLabel("B") },
+        teamSquads: { A: room.team_a_squad_id || "", B: room.team_b_squad_id || "" },
+        namingTeam: "", syncTick: Number(room.sync_tick || 0),
+      },
+      me: {
+        playerId: me.id, userId: actor.id, name: me.name || "لاعب", team: me.team || "none",
+        slot: Number(me.slot || 0), isHost: !!me.is_host, isCaptain: !!me.is_captain, isReferee: !!me.is_referee,
+      },
+      players: ordered.map((p) => ({
+        id: p.id, name: p.name || "لاعب", team: p.team || "none", slot: Number(p.slot || 0),
+        isHost: !!p.is_host, isCaptain: !!p.is_captain, isMe: p.user_id === actor.id,
+        isReferee: !!p.is_referee, isBot: !!p.is_bot, avatarUrl: p.avatar_url || "",
+        botLevel: p.bot_level || "", botAvatar: p.bot_avatar || "", botStyle: p.bot_style || "",
+        online: !!p.is_bot || p.user_id === actor.id || (!!p.last_seen && now - new Date(p.last_seen).getTime() < 15000),
+      })),
+      round: null, team: null, opponent: null, results: null, bots: [],
+      powers: { enabled: !!room.powers_enabled, allowed: [], used: [], roundUsed: "" },
+      saboteur: { enabled: false, isMe: false, used: 0, canSabotage: false, teammates: [] },
+      serverNow: new Date(now).toISOString(),
+    };
+    if (room.status === "waiting") {
+      if (me.team === "A" || me.team === "B") {
+        const squadId = me.team === "A" ? room.team_a_squad_id : room.team_b_squad_id;
+        const first = ordered.filter((p) => p.team === me.team && !p.is_bot && !p.is_referee)[0];
+        if (!squadId && first?.id === me.id) state.room.namingTeam = me.team;
+      }
+      return { ok: true, state };
+    }
+
+    const roundIndex = Number(room.current_round || 0);
+    const challengeId = Array.isArray(room.challenge_ids) ? room.challenge_ids[roundIndex] : null;
+    let challenge = null;
+    let solution = null;
+    if (room.status === "playing" && challengeId) {
+      const { data, error } = await client.from("challenges").select("*").eq("id", challengeId).maybeSingle();
+      if (error) throw error;
+      challenge = data;
+      if (challenge) {
+        const response = await client.from("challenge_solutions").select("answer,pieces,note").eq("challenge_id", challenge.id).limit(1).maybeSingle();
+        if (response.error) throw response.error;
+        solution = response.data;
+      }
+    }
+
+    if (room.status === "playing" && me.is_referee) {
+      const currentSubs = submissions.filter((s) => Number(s.round_index) === roundIndex);
+      const duration = Number(room.round_duration_sec || challenge?.duration_sec || 60);
+      state.referee = {
+        isReferee: true,
+        round: challenge ? {
+          index: roundIndex, total: Number(room.total_rounds || 0), title: challenge.title, type: challenge.type,
+          prompt: challenge.prompt, pieceType: challenge.piece_type || "text",
+          pieces: (solution?.pieces || []).map((value, index) => ({ slot: index + 1, text: value })),
+          answer: solution?.answer || "", note: solution?.note || "",
+          timerMode: room.timer_mode === "open" ? "open" : "timed", durationSec: duration,
+          endsAt: new Date(new Date(room.round_started_at).getTime() + duration * 1000).toISOString(),
+          penaltySec: Number(challenge.penalty_sec ?? 15), maxAttempts: Math.max(1, Number(challenge.max_attempts || 2)),
+        } : null,
+        teams: ["A", "B"].map((team) => {
+          const members = ordered.filter((p) => p.team === team);
+          const subs = currentSubs.filter((s) => s.team === team);
+          const solved = subs.find((s) => s.is_correct);
+          return {
+            team, label: teamLabel(team),
+            players: members.map((p) => ({ id: p.id, name: p.name, slot: Number(p.slot || 0), isCaptain: !!p.is_captain, isBot: !!p.is_bot })),
+            solved: !!solved, solveTime: solved ? Number(solved.elapsed_sec || 0) : null,
+            wrong: subs.filter((s) => !s.is_correct).length,
+            penalty: subs.reduce((sum, s) => sum + Number(s.penalty_sec || 0), 0),
+            correctCount: new Set(submissions.filter((s) => s.team === team && s.is_correct).map((s) => s.round_index)).size,
+          };
+        }),
+        submissions: [...currentSubs].sort((a, b) => new Date(a.created_date || 0) - new Date(b.created_date || 0)).map((s) => ({
+          id: s.id, team: s.team, teamLabel: teamLabel(s.team), playerName: s.player_name || "لاعب",
+          answer: s.answer || "", correct: !!s.is_correct, elapsed: Number(s.elapsed_sec || 0),
+        })),
+        events: [...events].reverse().map((e) => ({
+          id: e.id, roundIndex: e.round_index, kind: e.kind, message: e.message,
+          actorUserId: e.actor_user_id, actorName: e.actor_name, team: e.team, createdAt: e.created_date,
+        })),
+      };
+      return { ok: true, state };
+    }
+
+    const opponentTeam = me.team === "A" ? "B" : "A";
+    const ownSubs = submissions.filter((s) => s.team === me.team);
+    const currentOwnSubs = ownSubs.filter((s) => Number(s.round_index) === roundIndex);
+    const opponentSubs = submissions.filter((s) => s.team === opponentTeam && Number(s.round_index) === roundIndex);
+    if (room.status === "playing") {
+      const duration = Number(room.round_duration_sec || challenge?.duration_sec || 60);
+      const ownPowers = room.powers_enabled ? powerRows.filter((p) => p.team === me.team) : [];
+      const currentPowers = ownPowers.filter((p) => Number(p.round_index) === roundIndex);
+      const baseAttempts = Math.max(1, Number(challenge?.max_attempts || 2));
+      const maxAttempts = baseAttempts + (currentPowers.some((p) => p.power === "attempt") ? 1 : 0);
+      const hint = currentPowers.find((p) => p.power === "hint");
+      const reveal = currentPowers.find((p) => p.power === "reveal");
+      const teammates = players.filter((p) => p.team === me.team);
+      const soloTeam = teammates.length < Number(room.team_size || 2);
+      const slots = soloTeam
+        ? Array.from({ length: Math.max(1, Number(challenge?.players_max || room.team_size || 2)) }, (_, i) => i + 1)
+        : [Number(me.slot || 1)];
+      const pieces = slots.map((slot) => solution?.pieces?.[slot - 1] || "").filter(Boolean);
+      const answer = String(solution?.answer || "").trim().toLowerCase()
+        .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
+        .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+        .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+        .replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
+      const hintText = hint?.effect || (solution?.note
+        ? String(solution.note).trim().slice(0, 200)
+        : answer ? "الإجابة تتكوّن من " + answer.length + " حرفاً." : "");
+      const revealText = reveal?.effect || (answer
+        ? "الإجابة تبدأ بـ «" + Array.from(answer)[0] + "» وعدد أحرفها " + answer.length + "."
+        : "");
+      state.round = challenge ? {
+        index: roundIndex, total: Number(room.total_rounds || 0), title: challenge.title,
+        type: challenge.type, prompt: challenge.prompt, pieceType: challenge.piece_type || "text",
+        piece: pieces[0] || "", pieces, soloTeam, revealSeconds: Number(challenge.reveal_seconds || 0),
+        durationSec: duration, penaltySec: Number(challenge.penalty_sec ?? 15),
+        answerType: challenge.answer_type || "text",
+        endsAt: new Date(new Date(room.round_started_at).getTime() + duration * 1000).toISOString(),
+        timerMode: room.timer_mode === "open" ? "open" : "timed", canEndRound: !!me.is_host,
+        responderName: "", canAnswer: true, maxAttempts, baseAttempts,
+        attemptsLeft: Math.max(0, maxAttempts - currentOwnSubs.filter((s) => !s.is_correct).length),
+        hint: hintText, hiddenInfo: revealText, pieceHiddenUntil: me.piece_hidden_until || "",
+      } : null;
+      state.powers = {
+        enabled: !!room.powers_enabled, allowed: Array.isArray(room.allowed_powers) ? room.allowed_powers : [],
+        used: ownPowers.map((p) => p.power), roundUsed: currentPowers[0]?.power || "",
+      };
+      let ownSabotages = [];
+      if (room.saboteur_enabled) {
+        const response = await client.from("sabotages").select("id,round_index").eq("room_id", room.id).eq("actor_user_id", actor.id);
+        if (response.error) throw response.error;
+        ownSabotages = response.data || [];
+      }
+      const sabotagedThisRound = ownSabotages.some((s) => Number(s.round_index) === roundIndex);
+      state.saboteur = {
+        enabled: !!room.saboteur_enabled && !!room.saboteur_user_id,
+        isMe: me.is_saboteur === true, used: ownSabotages.length,
+        canSabotage: me.is_saboteur === true && !room.saboteur_revealed && !sabotagedThisRound && ownSabotages.length < 3,
+        teammates: players.filter((p) => p.team === me.team && p.user_id !== actor.id && !p.is_bot).map((p) => ({ id: p.id, name: p.name })),
+      };
+      state.team = {
+        team: me.team, label: teamLabel(me.team), solved: currentOwnSubs.some((s) => s.is_correct),
+        attempts: currentOwnSubs.length, roundPenalty: currentOwnSubs.reduce((sum, s) => sum + Number(s.penalty_sec || 0), 0),
+        correctCount: new Set(ownSubs.filter((s) => s.is_correct).map((s) => s.round_index)).size,
+        wrongCount: ownSubs.filter((s) => !s.is_correct).length,
+      };
+      state.opponent = {
+        team: opponentTeam, label: teamLabel(opponentTeam), solved: opponentSubs.some((s) => s.is_correct),
+        correctCount: new Set(submissions.filter((s) => s.team === opponentTeam && s.is_correct).map((s) => s.round_index)).size,
+      };
+      state.bots = players.filter((p) => p.is_bot).map((bot) => {
+        const submission = submissions.find((s) => s.user_id === bot.user_id && Number(s.round_index) === roundIndex);
+        return {
+          id: bot.id, name: bot.name, team: bot.team, level: bot.bot_level || "medium",
+          avatar: bot.bot_avatar || "", style: bot.bot_style || "",
+          status: submission ? "answered" : "thinking", correct: submission ? !!submission.is_correct : null,
+          answer: submission && submission.team === me.team ? submission.answer : "",
+        };
+      });
+    }
+
+    if (room.status === "finished") {
+      const playerStats = players.filter((p) => !p.is_referee).map((p) => {
+        const mine = submissions.filter((s) => s.user_id === p.user_id);
+        const correct = mine.filter((s) => s.is_correct);
+        const record = stored.find((r) => r.team === p.team);
+        return {
+          name: p.name, team: p.team, teamLabel: teamLabel(p.team), correct: correct.length,
+          wrong: mine.filter((s) => !s.is_correct).length,
+          time: Math.round(correct.reduce((sum, s) => sum + Number(s.elapsed_sec || 0), 0)),
+          isBot: !!p.is_bot, level: p.bot_level || "", avatar: p.bot_avatar || "",
+          style: p.bot_style || "", win: record?.is_winner === true,
+        };
+      }).sort((a, b) => b.correct - a.correct || a.time - b.time);
+      const challengeIds = Array.isArray(room.challenge_ids) ? room.challenge_ids : [];
+      const challengeResponse = challengeIds.length
+        ? await client.from("challenges").select("id,title").in("id", challengeIds)
+        : { data: [], error: null };
+      if (challengeResponse.error) throw challengeResponse.error;
+      state.results = {
+        teams: ["A", "B"].map((team) => {
+          const record = stored.find((r) => r.team === team);
+          return {
+            team, label: teamLabel(team), totalTime: Number(record?.total_time_sec ?? 0),
+            correct: Number(record?.correct_count ?? 0), wrong: Number(record?.wrong_count ?? 0),
+            penalty: Number(record?.penalty_sec ?? 0), isWinner: !!record?.is_winner,
+            playerNames: record?.player_names || "",
+          };
+        }),
+        players: playerStats, bots: playerStats.filter((p) => p.isBot),
+        winner: stored.find((r) => r.is_winner)?.team ?? null,
+        rounds: Number(room.total_rounds || 0),
+        roundsDetail: challengeIds.map((id, index) => {
+          const subs = submissions.filter((s) => Number(s.round_index) === index);
+          const title = challengeResponse.data?.find((c) => c.id === id)?.title || "";
+          return {
+            index, title,
+            teams: ["A", "B"].map((team) => {
+              const teamSubs = subs.filter((s) => s.team === team);
+              const solved = teamSubs.find((s) => s.is_correct);
+              return {
+                team, solved: !!solved, time: solved ? Number(solved.elapsed_sec || 0) : null,
+                wrong: teamSubs.filter((s) => !s.is_correct).length,
+                penalty: teamSubs.reduce((sum, s) => sum + Number(s.penalty_sec || 0), 0),
+              };
+            }),
+          };
+        }),
+        refereeName: players.find((p) => p.is_referee)?.name || "",
+      };
+      if (room.saboteur_enabled) {
+        const response = await client.from("saboteur_votes").select("voter_user_id,target_user_id").eq("room_id", room.id);
+        if (response.error) throw response.error;
+        const humans = players.filter((p) => !p.is_bot && !p.is_referee);
+        const saboteur = players.find((p) => p.user_id === room.saboteur_user_id);
+        const counts = new Map();
+        for (const vote of response.data || []) counts.set(vote.target_user_id, (counts.get(vote.target_user_id) || 0) + 1);
+        state.saboteur = {
+          enabled: !!room.saboteur_user_id, isMe: actor.id === room.saboteur_user_id,
+          revealed: !!room.saboteur_revealed, caught: !!room.saboteur_caught,
+          myVote: response.data?.find((v) => v.voter_user_id === actor.id)?.target_user_id || "",
+          votesCount: response.data?.length || 0, votersTotal: humans.length,
+          saboteurName: room.saboteur_revealed ? saboteur?.name || "" : "",
+          candidates: humans.map((p) => ({
+            userId: p.user_id, name: p.name, team: p.team, votes: counts.get(p.user_id) || 0,
+            isSaboteur: !!room.saboteur_revealed && p.user_id === room.saboteur_user_id,
+          })),
+        };
+      }
+    }
+    return { ok: true, state };
+  });
+
+
 /**
  * Finds the current user's resumable room without returning room/player secrets.
  * Stale and finished rooms are ignored; cleanup is left to a separate,
