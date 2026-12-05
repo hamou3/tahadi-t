@@ -11,7 +11,7 @@ export function normalizeAnswer(value) {
   text = text.replace(/[\p{M}\u0640]/gu, "");
   text = text.replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/ؤ/g, "و").replace(/ئ/g, "ي");
   text = text.replace(/[\s\-_,،.;؛:!؟?"'«»(){}|/\\+*=ـ]/g, "");
-  text = text.replace(/[\[\]]/g, "");
+  text = text.replaceAll("[", "").replaceAll("]", "");
   return text;
 }
 
