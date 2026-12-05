@@ -31,6 +31,34 @@ export const getSupabaseRoomLobby = createServerFn({ method: "POST" })
 
     if (playersError) throw playersError;
 
+    const now = Date.now();
+    const publicPlayers = (players || []).map((player) => ({
+      id: player.id,
+      userId: player.user_id,
+      name: player.name || "لاعب",
+      avatarUrl: player.avatar_url || "",
+      team: player.team || "none",
+      slot: Number(player.slot || 0),
+      isHost: !!player.is_host,
+      isCaptain: !!player.is_captain,
+      isReferee: !!player.is_referee,
+      isBot: !!player.is_bot,
+      botLevel: player.bot_level || "",
+      botAvatar: player.bot_avatar || "",
+      botStyle: player.bot_style || "",
+      isMe: player.user_id === context.user.id,
+      online: !!player.is_bot || player.user_id === context.user.id ||
+        (!!player.last_seen && now - new Date(player.last_seen).getTime() < 15000),
+      joinedAt: player.joined_at || null,
+    }));
+    const referee = (players || []).find((player) => player.is_referee);
+    const teamA = (players || []).filter((player) =>
+      player.team === "A" && !player.is_bot && !player.is_referee
+    ).sort((a, b) => new Date(a.joined_at || 0).getTime() - new Date(b.joined_at || 0).getTime());
+    const teamB = (players || []).filter((player) =>
+      player.team === "B" && !player.is_bot && !player.is_referee
+    ).sort((a, b) => new Date(a.joined_at || 0).getTime() - new Date(b.joined_at || 0).getTime());
+
     return {
       ok: true,
       room: {
@@ -47,49 +75,25 @@ export const getSupabaseRoomLobby = createServerFn({ method: "POST" })
         allowedPowers: Array.isArray(room.allowed_powers) ? room.allowed_powers : [],
         saboteurEnabled: !!room.saboteur_enabled,
         refereeEnabled: !!room.referee_enabled,
-        refereeName: "",
+        refereeName: referee?.name || "",
         teamNames: {
           A: String(room.team_a_name || "").trim() || "الفريق البنفسجي",
           B: String(room.team_b_name || "").trim() || "الفريق الأزرق",
         },
         teamSquads: { A: room.team_a_squad_id || "", B: room.team_b_squad_id || "" },
-        namingTeam: "",
+        namingTeam: room.status === "waiting"
+          ? !room.team_a_squad_id && teamA[0]?.user_id === context.user.id
+            ? "A"
+            : !room.team_b_squad_id && teamB[0]?.user_id === context.user.id
+              ? "B"
+              : ""
+          : "",
         syncTick: Number(room.sync_tick || 0),
         lastActivity: room.last_activity || null,
         finishedAt: room.finished_at || null,
       },
-      players: (players || []).map((player) => ({
-        id: player.id,
-        userId: player.user_id,
-        name: player.name || "لاعب",
-        avatarUrl: player.avatar_url || "",
-        team: player.team || "none",
-        slot: Number(player.slot || 0),
-        isHost: !!player.is_host,
-        isCaptain: !!player.is_captain,
-        isReferee: !!player.is_referee,
-        isBot: !!player.is_bot,
-        botLevel: player.bot_level || "",
-        botAvatar: player.bot_avatar || "",
-        botStyle: player.bot_style || "",
-        isMe: player.user_id === context.user.id,
-        online: !!player.is_bot || player.user_id === context.user.id ||
-          (!!player.last_seen && Date.now() - new Date(player.last_seen).getTime() < 15000),
-        joinedAt: player.joined_at || null,
-      })),
+      players: publicPlayers,
     };
-    const referee = (players || []).find((player) => player.is_referee);
-    const teamA = (players || []).filter((player) =>
-      player.team === "A" && !player.is_bot && !player.is_referee
-    ).sort((a, b) => new Date(a.joined_at || 0).getTime() - new Date(b.joined_at || 0).getTime());
-    const teamB = (players || []).filter((player) =>
-      player.team === "B" && !player.is_bot && !player.is_referee
-    ).sort((a, b) => new Date(a.joined_at || 0).getTime() - new Date(b.joined_at || 0).getTime());
-    state.room.refereeName = referee?.name || "";
-    if (room.status === "waiting") {
-      if (!room.team_a_squad_id && teamA[0]?.user_id === context.user.id) state.room.namingTeam = "A";
-      if (!room.team_b_squad_id && teamB[0]?.user_id === context.user.id) state.room.namingTeam = "B";
-    }
 
   });
 
