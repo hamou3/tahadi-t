@@ -577,7 +577,7 @@ export const createSupabaseRoom = createServerFn({ method: "POST" })
   .validator(z.object({
     teamSize: z.number().int().min(2).max(3), rounds: z.number().int().min(1).max(9).optional(),
     nickname: z.string().max(24).optional(), powersEnabled: z.boolean().optional(),
-    allowedPowers: z.array(z.string().trim().min(1).max(40)).max(5).optional(),
+    allowedPowers: z.array(z.enum(["freeze", "hint", "reveal", "attempt", "double"])).max(5).optional(),
     saboteurEnabled: z.boolean().optional(), timerMode: z.enum(["timed", "open"]).optional(),
     refereeEnabled: z.boolean().optional(),
   }))
