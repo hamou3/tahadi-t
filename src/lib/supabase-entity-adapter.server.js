@@ -122,6 +122,9 @@ export function createSupabaseEntityAdapter(context) {
         }));
       },
       async deleteMany(filters = {}) {
+        if (!filters || Object.keys(filters).length === 0) {
+          throw new TypeError(`deleteMany(${entityName}) requires at least one filter.`);
+        }
         const { data, error } = await applyFilters(table().delete().select("id"), filters);
         throwIfError(error);
         return data || [];
