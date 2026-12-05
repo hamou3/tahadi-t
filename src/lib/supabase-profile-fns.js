@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { supabaseMiddleware, requireSupabaseUser } from "@/lib/supabase-middleware";
+import { createSupabaseAdminClient } from "@/lib/supabase-admin.server";
 import { displayName } from "@/lib/user-name";
 import { levelProgress } from "@/lib/progression";
 
@@ -106,7 +107,11 @@ export const getMySupabaseProfile = createServerFn({ method: "POST" })
     };
   });
 
-/** Updates only the current player's public name/avatar; XP and statistics are not writable. */
+/**
+ * Updates only the signed-in player's public profile fields. The matching
+ * waiting-room seats are synchronized so other lobby members see the change;
+ * active and finished matches are deliberately left untouched.
+ */
 export const updateMySupabaseProfile = createServerFn({ method: "POST" })
   .middleware(requireSupabaseSession)
   .validator(
@@ -146,5 +151,57 @@ export const updateMySupabaseProfile = createServerFn({ method: "POST" })
       .single();
 
     if (error) throw error;
+
+    // This privileged lookup is scoped to the verified caller's own seats.
+    // Never accept a user ID from the request body for this operation.
+    const admin = createSupabaseAdminClient();
+    const { data: seats, error: seatsError } = await admin
+      .from("room_players")
+      .select("room_id")
+      .eq("user_id", context.user.id)
+      .or("is_bot.is.null,is_bot.eq.false");
+
+    if (seatsError) throw seatsError;
+
+    const roomIds = [...new Set((seats || []).map((seat) => seat.room_id).filter(Boolean))];
+    if (roomIds.length) {
+      const { data: waitingRooms, error: roomsError } = await admin
+        .from("rooms")
+        .select("id,sync_tick")
+        .in("id", roomIds)
+        .eq("status", "waiting");
+
+      if (roomsError) throw roomsError;
+
+      const waitingRoomIds = (waitingRooms || []).map((room) => room.id);
+      if (waitingRoomIds.length) {
+        const seatPatch = {};
+        if (patch.display_name !== undefined) seatPatch.name = patch.display_name;
+        if (patch.avatar_url !== undefined) seatPatch.avatar_url = patch.avatar_url;
+
+        const { error: seatUpdateError } = await admin
+          .from("room_players")
+          .update(seatPatch)
+          .eq("user_id", context.user.id)
+          .in("room_id", waitingRoomIds)
+          .or("is_bot.is.null,is_bot.eq.false");
+
+        if (seatUpdateError) throw seatUpdateError;
+
+        const tickResults = await Promise.all((waitingRooms || []).map((room) =>
+          admin
+            .from("rooms")
+            .update({
+              sync_tick: Number(room.sync_tick || 0) + 1,
+              last_activity: new Date().toISOString(),
+            })
+            .eq("id", room.id)
+            .eq("status", "waiting")
+        ));
+        const tickError = tickResults.find((result) => result.error)?.error;
+        if (tickError) throw tickError;
+      }
+    }
+
     return { ok: true, profile: updated };
   });
