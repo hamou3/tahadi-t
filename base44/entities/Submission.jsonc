@@ -1,0 +1,72 @@
+{
+  "name": "Submission",
+  "type": "object",
+  "properties": {
+    "room_id": {
+      "type": "string"
+    },
+    "round_index": {
+      "type": "number"
+    },
+    "team": {
+      "type": "string",
+      "enum": [
+        "A",
+        "B"
+      ],
+      "enumColors": [
+        "purple",
+        "blue"
+      ]
+    },
+    "user_id": {
+      "type": "string"
+    },
+    "player_name": {
+      "type": "string"
+    },
+    "challenge_id": {
+      "type": "string"
+    },
+    "answer": {
+      "type": "string"
+    },
+    "is_correct": {
+      "type": "boolean"
+    },
+    "elapsed_sec": {
+      "type": "number"
+    },
+    "penalty_sec": {
+      "type": "number"
+    }
+  },
+  "required": [
+    "room_id",
+    "round_index",
+    "team",
+    "is_correct"
+  ],
+  "rls": {
+    "read": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

@@ -1,0 +1,89 @@
+{
+  "name": "MatchEvent",
+  "type": "object",
+  "properties": {
+    "room_id": {
+      "type": "string"
+    },
+    "round_index": {
+      "type": "number",
+      "description": "\u0631\u0642\u0645 \u0627\u0644\u062c\u0648\u0644\u0629 \u0627\u0644\u062a\u064a \u0648\u0642\u0639 \u0641\u064a\u0647\u0627 \u0627\u0644\u062d\u062f\u062b\u060c \u0648\u0660 \u0644\u0623\u062d\u062f\u0627\u062b \u0627\u0644\u0645\u0628\u0627\u0631\u0627\u0629 \u0627\u0644\u0639\u0627\u0645\u0629"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "match_start",
+        "round_start",
+        "round_end",
+        "match_end",
+        "referee",
+        "referee_action",
+        "answer",
+        "power"
+      ],
+      "enumColors": [
+        "green",
+        "blue",
+        "yellow",
+        "purple",
+        "orange",
+        "pink",
+        "gray",
+        "red"
+      ],
+      "default": "answer",
+      "description": "\u0646\u0648\u0639 \u0627\u0644\u062d\u062f\u062b \u0641\u064a \u0633\u062c\u0644 \u0627\u0644\u0645\u0628\u0627\u0631\u0627\u0629"
+    },
+    "message": {
+      "type": "string",
+      "description": "\u0648\u0635\u0641 \u0627\u0644\u062d\u062f\u062b \u0643\u0645\u0627 \u064a\u064f\u0639\u0631\u0636 \u0641\u064a \u0633\u062c\u0644 \u0627\u0644\u062d\u0643\u0645"
+    },
+    "actor_user_id": {
+      "type": "string"
+    },
+    "actor_name": {
+      "type": "string"
+    },
+    "team": {
+      "type": "string",
+      "enum": [
+        "A",
+        "B",
+        "none"
+      ],
+      "enumColors": [
+        "purple",
+        "blue",
+        "gray"
+      ],
+      "default": "none"
+    }
+  },
+  "required": [
+    "room_id",
+    "kind",
+    "message"
+  ],
+  "rls": {
+    "read": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

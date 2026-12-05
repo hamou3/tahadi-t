@@ -1,0 +1,66 @@
+{
+  "name": "DailyAttempt",
+  "type": "object",
+  "properties": {
+    "date": {
+      "type": "string",
+      "description": "\u062a\u0627\u0631\u064a\u062e \u0627\u0644\u062a\u062d\u062f\u064a \u0627\u0644\u064a\u0648\u0645\u064a \u0628\u0635\u064a\u063a\u0629 YYYY-MM-DD"
+    },
+    "user_id": {
+      "type": "string"
+    },
+    "player_name": {
+      "type": "string"
+    },
+    "challenge_id": {
+      "type": "string"
+    },
+    "answer": {
+      "type": "string"
+    },
+    "is_correct": {
+      "type": "boolean"
+    },
+    "elapsed_sec": {
+      "type": "number"
+    },
+    "xp_earned": {
+      "type": "number"
+    }
+  },
+  "required": [
+    "date",
+    "user_id",
+    "challenge_id",
+    "is_correct"
+  ],
+  "rls": {
+    "read": {
+      "$or": [
+        {
+          "data.user_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

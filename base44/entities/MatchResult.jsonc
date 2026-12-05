@@ -1,0 +1,80 @@
+{
+  "name": "MatchResult",
+  "type": "object",
+  "properties": {
+    "room_id": {
+      "type": "string"
+    },
+    "room_code": {
+      "type": "string"
+    },
+    "team": {
+      "type": "string",
+      "enum": [
+        "A",
+        "B"
+      ],
+      "enumColors": [
+        "purple",
+        "blue"
+      ]
+    },
+    "team_label": {
+      "type": "string"
+    },
+    "player_names": {
+      "type": "string"
+    },
+    "players_count": {
+      "type": "number"
+    },
+    "total_time_sec": {
+      "type": "number"
+    },
+    "correct_count": {
+      "type": "number"
+    },
+    "wrong_count": {
+      "type": "number"
+    },
+    "penalty_sec": {
+      "type": "number"
+    },
+    "rounds_total": {
+      "type": "number"
+    },
+    "is_winner": {
+      "type": "boolean"
+    },
+    "finished_at": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "room_id",
+    "team",
+    "total_time_sec"
+  ],
+  "rls": {
+    "read": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}
