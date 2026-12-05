@@ -8,9 +8,10 @@ export function normalizeAnswer(value) {
   let text = String(value).trim().toLowerCase();
   text = text.replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)));
   text = text.replace(/[۰-۹]/g, (d) => String(FA_DIGITS.indexOf(d)));
-  text = text.replace(/[\u064B-\u0652\u0670\u0640\u06D6-\u06ED]/g, "");
+  text = text.replace(/[\p{M}\u0640]/gu, "");
   text = text.replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/ؤ/g, "و").replace(/ئ/g, "ي");
-  text = text.replace(/[\s\-_,،.;؛:!؟?"'«»()\[\]{}|/\\+*=ـ]/g, "");
+  text = text.replace(/[\s\-_,،.;؛:!؟?"'«»(){}|/\\+*=ـ]/g, "");
+  text = text.replace(/[\[\]]/g, "");
   return text;
 }
 
