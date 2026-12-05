@@ -64,3 +64,15 @@ export const example = createServerFn({ method: "POST" })
 ```
 
 Do not copy this example into production without matching the app's identity mapping: legacy Base44 user IDs are text, while Supabase Auth user IDs are UUIDs. The profile migration must resolve that mapping before applying user-owned filters.
+
+## Supabase Auth setup for the next cutover stage
+
+Before switching the existing auth UI:
+
+1. In Supabase **Authentication → URL Configuration**, set the production Site URL and add the deployed Pages URL plus local development URL to Redirect URLs.
+2. In **Authentication → Providers**, enable Email. Configure email confirmation and an OTP email template that sends a 6-digit code; the current registration screen must be ported to Supabase's `verifyOtp({ type: "signup" })` flow before cutover.
+3. Enable Google only after its OAuth client and callback URL are configured in both Google Cloud and Supabase. The helper redirects back to the existing `/login` route.
+4. Configure the desired TOTP policy in **Authentication → Multi-Factor Authentication**. TOTP helper methods are present. SMS MFA additionally requires a supported phone/SMS provider and project configuration; it is not enabled by this code alone.
+5. Keep the existing Base44 auth UI/provider active until login, registration, email confirmation, OAuth, recovery, MFA enrollment/challenge, logout, and protected-route behavior have all been ported and tested.
+
+The staged files `src/lib/SupabaseAuthContext.jsx` and `src/lib/supabase-auth.js` are not wired into the root provider or existing auth pages yet. This is intentional: changing the provider before all auth entry points are migrated would lock out existing users.
