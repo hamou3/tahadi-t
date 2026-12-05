@@ -80,7 +80,8 @@ with check (user_id = auth.uid()::text);
 -- Column grants prevent clients from changing XP, level, match statistics,
 -- achievements, or streaks even when they own the profile row.
 revoke all on table public.player_profiles from anon, authenticated;
-grant select, insert on table public.player_profiles to authenticated;
+grant select on table public.player_profiles to authenticated;
+grant insert (user_id, display_name, avatar_url) on table public.player_profiles to authenticated;
 grant update (display_name, avatar_url, last_seen_at) on table public.player_profiles to authenticated;
 
 -- Match history is read-only to its owner. Match records are written by trusted
