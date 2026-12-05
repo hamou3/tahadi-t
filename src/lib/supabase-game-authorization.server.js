@@ -47,7 +47,6 @@ export async function getSupabaseRoomAccess(context, roomId) {
       .select("*")
       .eq("room_id", roomId)
       .eq("user_id", actor.id)
-      .eq("is_bot", false)
       .order("joined_at", { ascending: true })
       .limit(1)
       .maybeSingle(),
