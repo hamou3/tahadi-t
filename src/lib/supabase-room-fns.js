@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { supabaseMiddleware, requireSupabaseUser } from "@/lib/supabase-middleware";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin.server";
-import { getSupabaseRoomAccess } from "@/lib/supabase-game-authorization.server";
+import { getSupabaseRoomAccess, getVerifiedSupabaseActor } from "@/lib/supabase-game-authorization.server";
 
 const requireSupabaseSession = [supabaseMiddleware, requireSupabaseUser];
 
@@ -78,7 +78,6 @@ export const findSupabaseActiveRoom = createServerFn({ method: "POST" })
   .middleware(requireSupabaseSession)
   .validator(z.object({}))
   .handler(async ({ context }) => {
-    const { getVerifiedSupabaseActor } = await import("@/lib/supabase-game-authorization.server");
     const actor = getVerifiedSupabaseActor(context);
     const client = createSupabaseAdminClient();
 
