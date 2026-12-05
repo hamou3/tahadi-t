@@ -40,5 +40,33 @@ export const requireSupabaseUser = createMiddleware({ type: "function" }).server
     setResponseStatus(401);
     throw Object.assign(new Error("Unauthorized"), { status: 401, code: "UNAUTHORIZED" });
   }
-  return next({ context: { user: context.supabaseUser } });
+
+  // Resolve the canonical application identity from the server-managed row.
+  // The current bootstrap creates app_users.id from auth.users.id::text, but
+  // handlers must use the app row rather than assuming auth IDs are app IDs.
+  const { data: appUser, error } = await context.supabase
+    .from("app_users")
+    .select("id, auth_user_id, email, full_name, display_name, avatar_url, role")
+    .eq("auth_user_id", context.supabaseUser.id)
+    .maybeSingle();
+
+  if (error) throw error;
+  if (!appUser) {
+    setResponseStatus(403);
+    throw Object.assign(new Error("Application profile is not provisioned"), {
+      status: 403,
+      code: "APP_USER_NOT_PROVISIONED",
+    });
+  }
+
+  const user = {
+    ...context.supabaseUser,
+    ...appUser,
+    id: appUser.id,
+    auth_user_id: context.supabaseUser.id,
+    email: context.supabaseUser.email || appUser.email,
+    role: appUser.role === "admin" ? "admin" : "user",
+  };
+
+  return next({ context: { user } });
 });
