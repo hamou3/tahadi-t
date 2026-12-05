@@ -155,6 +155,19 @@ export const updateMySupabaseProfile = createServerFn({ method: "POST" })
     // This privileged lookup is scoped to the verified caller's own seats.
     // Never accept a user ID from the request body for this operation.
     const admin = createSupabaseAdminClient();
+
+    // Keep the canonical application-user projection in sync for future room
+    // joins and server functions that read context.user rather than the profile.
+    const appUserPatch = {};
+    if (patch.display_name !== undefined) appUserPatch.display_name = patch.display_name;
+    if (patch.avatar_url !== undefined) appUserPatch.avatar_url = patch.avatar_url;
+    const { error: appUserUpdateError } = await admin
+      .from("app_users")
+      .update(appUserPatch)
+      .eq("auth_user_id", context.user.id);
+
+    if (appUserUpdateError) throw appUserUpdateError;
+
     const { data: seats, error: seatsError } = await admin
       .from("room_players")
       .select("room_id")
