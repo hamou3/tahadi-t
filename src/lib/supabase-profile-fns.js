@@ -47,17 +47,6 @@ async function ensureSupabaseProfile(supabase, user) {
       user_id: user.id,
       display_name: name,
       avatar_url: appUser?.avatar_url || "",
-      xp: 0,
-      level: 1,
-      matches: 0,
-      wins: 0,
-      losses: 0,
-      draws: 0,
-      correct_answers: 0,
-      wrong_answers: 0,
-      win_streak: 0,
-      best_streak: 0,
-      achievements: [],
     })
     .select("*")
     .single();
