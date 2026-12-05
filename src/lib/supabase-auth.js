@@ -41,7 +41,7 @@ export async function resendSignUpOtp(email) {
 }
 
 export async function signInWithGoogle(returnTo = window.location.origin) {
-  const redirectTo = new URL("/auth/callback", window.location.origin);
+  const redirectTo = new URL("/login", window.location.origin);
   redirectTo.searchParams.set("returnTo", returnTo);
   const { data, error } = await supabase().auth.signInWithOAuth({
     provider: "google",
