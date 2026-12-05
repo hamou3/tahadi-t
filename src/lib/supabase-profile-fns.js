@@ -119,7 +119,7 @@ export const updateMySupabaseProfile = createServerFn({ method: "POST" })
     const patch = {};
 
     if (typeof data.displayName === "string") {
-      const clean = data.displayName.replace(/\\s+/g, " ").trim().slice(0, 20);
+      const clean = data.displayName.replace(/\s+/g, " ").trim().slice(0, 20);
       if (clean.length < 2) {
         return { ok: false, error: "الاسم يجب أن يكون حرفين على الأقل." };
       }
@@ -128,7 +128,7 @@ export const updateMySupabaseProfile = createServerFn({ method: "POST" })
 
     if (typeof data.avatarUrl === "string") {
       const avatarUrl = data.avatarUrl.trim();
-      if (avatarUrl && !/^https:\\/\\//i.test(avatarUrl)) {
+      if (avatarUrl && !/^https:\/\//i.test(avatarUrl)) {
         return { ok: false, error: "رابط الصورة غير صالح." };
       }
       patch.avatar_url = avatarUrl;
