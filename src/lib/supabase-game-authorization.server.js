@@ -91,7 +91,6 @@ export async function getSupabasePartyAccess(context, partyId) {
       .select("*")
       .eq("party_id", partyId)
       .eq("user_id", actor.id)
-      .eq("is_bot", false)
       .order("joined_at", { ascending: true })
       .limit(1)
       .maybeSingle(),
