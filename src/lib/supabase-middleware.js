@@ -11,13 +11,13 @@ export const supabaseMiddleware = createMiddleware({ type: "function" })
   .client(async ({ next }) => {
     const { data, error } = await getSupabase().auth.getSession();
     if (error) throw error;
-    const token = /^Bearer\s+(.+)$/i.exec(authorization)?.[1] || null;
+    const token = data.session?.access_token;
     return next({ headers: token ? { "x-supabase-authorization": `Bearer ${token}` } : {} });
   })
   .server(async ({ next }) => {
     const request = getRequest();
     const authorization = request.headers.get("x-supabase-authorization") || "";
-    const token = /^Bearer\\s+(.+)$/i.exec(authorization)?.[1] || null;
+    const token = /^Bearer\s+(.+)$/i.exec(authorization)?.[1] || null;
     const supabase = createSupabaseRequestClient(token);
     let supabaseUser = null;
 
