@@ -111,3 +111,69 @@ export async function requireSupabasePartyHost(context, partyId) {
   }
   return access;
 }
+
+
+/** Requires the assigned captain, not merely any member of the same team. */
+export async function requireSupabaseRoomCaptain(context, roomId) {
+  const access = await getSupabaseRoomAccess(context, roomId);
+  if (!access.player.is_captain || !["A", "B"].includes(access.player.team)) {
+    throw accessError("Only the assigned team captain can perform this action.", 403, "ROOM_CAPTAIN_REQUIRED");
+  }
+  return access;
+}
+
+/** Requires the current saboteur identity to agree with the private player row. */
+export async function requireSupabaseRoomSaboteur(context, roomId) {
+  const access = await getSupabaseRoomAccess(context, roomId);
+  if (
+    access.room.saboteur_user_id !== access.actor.id ||
+    !access.player.is_saboteur ||
+    access.room.saboteur_revealed
+  ) {
+    throw accessError("This action is only available to the unrevealed saboteur.", 403, "ROOM_SABOTEUR_REQUIRED");
+  }
+  return access;
+}
+
+/** The referee assignment is checked against both room and player records. */
+export async function requireSupabaseAssignedReferee(context, roomId) {
+  const access = await getSupabaseRoomAccess(context, roomId);
+  if (
+    access.room.referee_user_id !== access.actor.id ||
+    access.room.referee_player_id !== access.player.id ||
+    !access.player.is_referee
+  ) {
+    throw accessError("Only the assigned referee can perform this action.", 403, "ROOM_REFEREE_REQUIRED");
+  }
+  return access;
+}
+
+/** Shak turn actions require the living human player whose turn is active. */
+export async function requireSupabaseShakTurn(context, partyId) {
+  const access = await getSupabasePartyAccess(context, partyId);
+  if (
+    access.party.mode !== "shak" ||
+    access.party.status !== "playing" ||
+    access.party.phase !== "turn" ||
+    access.party.turn_user_id !== access.actor.id ||
+    access.player.alive === false ||
+    access.player.is_bot === true
+  ) {
+    throw accessError("It is not your active turn.", 403, "PARTY_TURN_REQUIRED");
+  }
+  return access;
+}
+
+/** Admin-only operations are tied to the single verified owner identity. */
+export function requireSupabaseOwner(context) {
+  const actor = getVerifiedSupabaseActor(context);
+  const email = String(context?.supabaseUser?.email || actor.email || "").trim().toLowerCase();
+  if (
+    actor.role !== "admin" ||
+    email !== "yujiohh123@gmail.com" ||
+    !context?.supabaseUser?.email_confirmed_at
+  ) {
+    throw accessError("Administrator access is required.", 403, "ADMIN_REQUIRED");
+  }
+  return actor;
+}
