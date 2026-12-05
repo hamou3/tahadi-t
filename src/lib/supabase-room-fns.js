@@ -377,6 +377,132 @@ export const getSupabaseRoomState = createServerFn({ method: "POST" })
   });
 
 
+
+async function touchSupabaseRoom(client, room) {
+  const { error } = await client.from("rooms").update({
+    sync_tick: Number(room.sync_tick || 0) + 1,
+    last_activity: new Date().toISOString(),
+  }).eq("id", room.id);
+  if (error) throw error;
+}
+
+async function writeSupabaseRoster(client, room, players) {
+  const counters = { A: 0, B: 0 };
+  const ordered = [...players].sort((a, b) =>
+    new Date(a.joined_at || 0).getTime() - new Date(b.joined_at || 0).getTime()
+  );
+  for (const player of ordered) {
+    const slot = player.team === "A" || player.team === "B"
+      ? ++counters[player.team]
+      : 0;
+    const { error } = await client.from("room_players").update({
+      team: player.team || "none",
+      slot,
+      is_captain: !!player.is_captain,
+    }).eq("id", player.id).eq("room_id", room.id);
+    if (error) throw error;
+  }
+  await touchSupabaseRoom(client, room);
+}
+
+/** Host-only player placement, matching the classic waiting-room rules. */
+export const moveSupabaseRoomPlayer = createServerFn({ method: "POST" })
+  .middleware(requireSupabaseSession)
+  .validator(z.object({
+    roomId: z.string().trim().min(1).max(128),
+    playerId: z.string().trim().min(1).max(128),
+    team: z.enum(["A", "B", "none"]),
+  }))
+  .handler(async ({ data, context }) => {
+    const { actor, room, player: host } = await getSupabaseRoomAccess(context, data.roomId);
+    if (!host.is_host) return { ok: false, error: "منشئ الغرفة فقط يمكنه توزيع اللاعبين." };
+    if (room.status !== "waiting") return { ok: false, error: "لا يمكن تغيير الفرق بعد بدء المباراة." };
+    const client = createSupabaseAdminClient();
+    const { data: players, error } = await client.from("room_players")
+      .select("id,user_id,team,slot,is_host,is_captain,is_referee,is_bot,joined_at")
+      .eq("room_id", room.id).order("joined_at", { ascending: true });
+    if (error) throw error;
+    const roster = players || [];
+    const target = roster.find((p) => p.id === data.playerId);
+    if (!target) return { ok: false, error: "اللاعب غير موجود في هذه الغرفة." };
+    if (target.is_referee) return { ok: false, error: "الحكم لا يُوزَّع على الفرق. سلّم التحكيم للاعب آخر أولاً." };
+    if (data.team !== "none" && roster.filter((p) => p.team === data.team && p.id !== target.id).length >= Number(room.team_size || 2)) {
+      return { ok: false, error: "هذا الفريق مكتمل. أخرج لاعباً منه أولاً." };
+    }
+    const next = roster.map((p) => p.id !== target.id ? p : {
+      ...p, team: data.team, is_captain: !!p.is_captain && p.team === data.team,
+    });
+    await writeSupabaseRoster(client, room, next);
+    return { ok: true };
+  });
+
+/** Host-only captain assignment; there can be at most one captain per team. */
+export const setSupabaseRoomCaptain = createServerFn({ method: "POST" })
+  .middleware(requireSupabaseSession)
+  .validator(z.object({
+    roomId: z.string().trim().min(1).max(128),
+    playerId: z.string().trim().min(1).max(128),
+  }))
+  .handler(async ({ data, context }) => {
+    const { room, player: host } = await getSupabaseRoomAccess(context, data.roomId);
+    if (!host.is_host) return { ok: false, error: "منشئ الغرفة فقط يمكنه اختيار القائد." };
+    if (room.status !== "waiting") return { ok: false, error: "لا يمكن تغيير القائد بعد بدء المباراة." };
+    const client = createSupabaseAdminClient();
+    const { data: players, error } = await client.from("room_players")
+      .select("id,team,is_captain,is_referee,joined_at").eq("room_id", room.id);
+    if (error) throw error;
+    const roster = players || [];
+    const target = roster.find((p) => p.id === data.playerId);
+    if (!target) return { ok: false, error: "اللاعب غير موجود في هذه الغرفة." };
+    if (target.is_referee || !["A", "B"].includes(target.team)) {
+      return { ok: false, error: "وزّع اللاعب على فريق أولاً ثم اختره قائداً." };
+    }
+    const makeCaptain = !target.is_captain;
+    const next = roster.map((p) => p.team === target.team
+      ? { ...p, is_captain: p.id === target.id ? makeCaptain : false }
+      : p);
+    for (const player of next.filter((p) => !!p.is_captain !== !!roster.find((oldPlayer) => oldPlayer.id === p.id)?.is_captain)) {
+      const { error: updateError } = await client.from("room_players")
+        .update({ is_captain: player.is_captain }).eq("id", player.id).eq("room_id", room.id);
+      if (updateError) throw updateError;
+    }
+    await touchSupabaseRoom(client, room);
+    return { ok: true };
+  });
+
+/** The first human in an unlinked team may choose its display name. */
+export const setSupabaseTeamName = createServerFn({ method: "POST" })
+  .middleware(requireSupabaseSession)
+  .validator(z.object({
+    roomId: z.string().trim().min(1).max(128),
+    team: z.enum(["A", "B"]),
+    name: z.string().max(20),
+  }))
+  .handler(async ({ data, context }) => {
+    const { actor, room, player: me } = await getSupabaseRoomAccess(context, data.roomId);
+    if (room.status !== "waiting") return { ok: false, error: "لا يمكن تغيير اسم الفريق بعد بدء المباراة." };
+    if (me.team !== data.team) return { ok: false, error: "لست في هذا الفريق." };
+    if (data.team === "A" ? room.team_a_squad_id : room.team_b_squad_id) {
+      return { ok: false, error: "اسم هذا الفريق مرتبط بتيم مسجّل ولا يمكن تغييره." };
+    }
+    const client = createSupabaseAdminClient();
+    const { data: players, error } = await client.from("room_players")
+      .select("id,user_id,team,is_bot,is_referee,joined_at").eq("room_id", room.id);
+    if (error) throw error;
+    const first = (players || []).filter((p) => p.team === data.team && !p.is_bot && !p.is_referee)
+      .sort((a, b) => new Date(a.joined_at || 0).getTime() - new Date(b.joined_at || 0).getTime())[0];
+    if (!first || first.id !== me.id || first.user_id !== actor.id) {
+      return { ok: false, error: "أول لاعب يدخل الفريق هو من يكتب اسمه." };
+    }
+    const name = String(data.name || "").replace(/\s+/g, " ").trim().slice(0, 20);
+    const patch = data.team === "A" ? { team_a_name: name } : { team_b_name: name };
+    const { error: updateError } = await client.from("rooms").update(patch).eq("id", room.id);
+    if (updateError) throw updateError;
+    await touchSupabaseRoom(client, room);
+    return { ok: true, name };
+  });
+
+
 /**
  * Finds the current user's resumable room without returning room/player secrets.
  * Stale and finished rooms are ignored; cleanup is left to a separate,
