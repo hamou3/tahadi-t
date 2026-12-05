@@ -73,10 +73,43 @@ export async function enrollTotpFactor(friendlyName = "Tahadi-T authenticator") 
   return data;
 }
 
-export async function challengeMfaFactor(factorId) {
-  const { data, error } = await supabase().auth.mfa.challenge({ factorId });
+/**
+ * Enroll a phone as an MFA factor. Supabase sends the verification SMS only
+ * after challengeMfaFactor() is called; successful verification activates it.
+ * The project must have a phone/SMS provider configured in Supabase Auth.
+ */
+export async function enrollPhoneFactor(phone, friendlyName = "Tahadi-T phone") {
+  const normalizedPhone = String(phone || "").trim();
+  if (!/^\+[1-9]\d{6,14}$/.test(normalizedPhone)) {
+    throw new Error("Enter a valid phone number in international E.164 format.");
+  }
+
+  const { data, error } = await supabase().auth.mfa.enroll({
+    factorType: "phone",
+    friendlyName,
+    phone: normalizedPhone,
+  });
   if (error) throw error;
   return data;
+}
+
+export async function challengeMfaFactor(factorId, channel) {
+  const { data, error } = await supabase().auth.mfa.challenge({
+    factorId,
+    ...(channel ? { channel } : {}),
+  });
+  if (error) throw error;
+  return data;
+}
+
+/** Starts (or resends) an SMS challenge for a phone MFA factor. */
+export async function challengePhoneFactor(factorId) {
+  return challengeMfaFactor(factorId, "sms");
+}
+
+/** Verifies a phone MFA challenge; success upgrades the session to AAL2. */
+export async function verifyPhoneFactor(factorId, challengeId, code) {
+  return verifyMfaFactor(factorId, challengeId, code);
 }
 
 export async function verifyMfaFactor(factorId, challengeId, code) {
