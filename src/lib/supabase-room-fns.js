@@ -67,3 +67,52 @@ export const getSupabaseRoomLobby = createServerFn({ method: "POST" })
       })),
     };
   });
+
+
+/**
+ * Finds the current user's resumable room without returning room/player secrets.
+ * Stale and finished rooms are ignored; cleanup is left to a separate,
+ * transactional maintenance operation.
+ */
+export const findSupabaseActiveRoom = createServerFn({ method: "POST" })
+  .middleware(requireSupabaseSession)
+  .validator(z.object({}))
+  .handler(async ({ context }) => {
+    const { getVerifiedSupabaseActor } = await import("@/lib/supabase-game-authorization.server");
+    const actor = getVerifiedSupabaseActor(context);
+    const client = createSupabaseAdminClient();
+
+    const { data: seats, error: seatsError } = await client
+      .from("room_players")
+      .select("room_id,joined_at")
+      .eq("user_id", actor.id)
+      .order("joined_at", { ascending: false })
+      .limit(20);
+
+    if (seatsError) throw seatsError;
+    if (!seats?.length) return { ok: true, roomId: "", status: "" };
+
+    const roomIds = [...new Set(seats.map((seat) => seat.room_id).filter(Boolean))];
+    const { data: rooms, error: roomsError } = await client
+      .from("rooms")
+      .select("id,status,last_activity,created_date")
+      .in("id", roomIds);
+
+    if (roomsError) throw roomsError;
+
+    const now = Date.now();
+    const room = (rooms || [])
+      .filter((entry) => entry.status === "waiting" || entry.status === "playing")
+      .filter((entry) => {
+        const timestamp = new Date(entry.last_activity || entry.created_date || 0).getTime();
+        return Number.isFinite(timestamp) && timestamp > 0 && now - timestamp <= 60 * 60 * 1000;
+      })
+      .sort((a, b) =>
+        new Date(b.last_activity || b.created_date).getTime() -
+        new Date(a.last_activity || a.created_date).getTime()
+      )[0];
+
+    return room
+      ? { ok: true, roomId: room.id, status: room.status }
+      : { ok: true, roomId: "", status: "" };
+  });
