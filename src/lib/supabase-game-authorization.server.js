@@ -69,11 +69,7 @@ export async function requireSupabaseRoomHost(context, roomId) {
 }
 
 export async function requireSupabaseRoomReferee(context, roomId) {
-  const access = await getSupabaseRoomAccess(context, roomId);
-  if (!access.player.is_referee) {
-    throw accessError("Only the assigned referee can perform this action.", 403, "ROOM_REFEREE_REQUIRED");
-  }
-  return access;
+  return requireSupabaseAssignedReferee(context, roomId);
 }
 
 /** Internal authorization lookup for party rooms; never return these rows to clients unfiltered. */
