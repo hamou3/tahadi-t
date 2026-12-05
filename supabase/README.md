@@ -2,22 +2,25 @@
 
 The initial schema migration is in `migrations/20261205220000_initial_schema.sql`.
 
+The owner-only administrator rule is in `migrations/20261205230000_admin_only_bootstrap.sql`.
+
 ## Apply the baseline
 
 1. Open the Supabase project dashboard for project `ehyyemuqestmivczfkel`.
 2. Open **SQL Editor** and create a new query.
 3. Copy the complete contents of the migration file from this branch and run it.
 4. Confirm the query completes without errors.
-5. In **Table Editor**, verify that all 26 application tables exist.
+5. Run the complete SQL in `migrations/20261205230000_admin_only_bootstrap.sql` as a second query. This makes `yujiohh123@gmail.com` the only administrator and demotes any other app user to the regular-user role.
+6. In **Table Editor**, verify that all 26 application tables exist.
 
-The migration creates the application schema, indexes, update timestamps, auth-user bootstrap trigger, initial RLS rules, and 18 foreign-key constraints. It does not import Base44 records, migrate existing passwords/sessions, or switch the running application to Supabase.
+The migration creates the application schema, indexes, update timestamps, auth-user bootstrap trigger, initial RLS rules, and 18 foreign-key constraints. It does not import Base44 records, migrate existing passwords/sessions, or switch the running application to Supabase. The migration plan is intentionally **not to import any existing player accounts or player data**. The only legacy identity to provision as administrator is `yujiohh123@gmail.com`; create/sign in that account through Supabase Auth, then the owner-only migration assigns its admin role. All other people will register as new users after cutover.
 
 ## Security model in this baseline
 
 - Raw game-state tables are private by default. They can contain hidden roles, secret answers, private hands, and team-only chat.
 - Published active challenges are readable by anonymous and authenticated visitors.
 - Users can read their own linked application-user record.
-- Administrative access is based on the server-managed `app_users.role` field, not user-editable auth metadata.
+- Administrative access is based on the server-managed `app_users.role` field, not user-editable auth metadata. Only `yujiohh123@gmail.com` is assigned the admin role by the owner-only migration and auth-user trigger.
 - Realtime publication is intentionally not enabled for raw game tables. Add sanitized broadcasts/views only after reviewing each payload.
 
 ## Important compatibility note
