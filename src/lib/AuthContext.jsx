@@ -1,56 +1,20 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useMemo } from "react";
 import { base44 } from "@/api/base44Client";
-import { getSupabase } from "@/lib/supabase-client";
 import { currentUrl } from "@/lib/authReturnTo";
 
 /**
- * Resolve Supabase first when a Supabase session exists, otherwise preserve the
- * legacy Base44 session. This lets the application migrate account-by-account
- * without changing the global route gate or breaking existing Base44 players.
- *
- * A present but invalid/unprovisioned Supabase session is an error, not a reason
- * to fall back to a possibly stale Base44 token.
+ * The visitor, resolved once per page load and cached in the router's QueryClient:
+ * the login gate (src/components/auth/AuthGate.jsx) reads it with
+ * `context.queryClient.ensureQueryData(authQuery)`, components with `useAuth()`.
+ * Resolves to `{ user, error }`: an anonymous visitor (no token, or a 401/403) is `{ user: null, error: null }`.
+ * Anything else, an outage (429, 503) or a request that never got an answer, rejects instead,
+ * so it is never cached as "signed out" and the next read asks again.
  */
 export const authQuery = queryOptions({
   queryKey: ["auth", "me"],
   queryFn: async () => {
-    const supabase = getSupabase();
-    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-    if (sessionError) throw sessionError;
-
-    if (sessionData.session) {
-      const { data: authData, error: authError } = await supabase.auth.getUser();
-      if (authError || !authData.user) {
-        throw authError || new Error("تعذّر التحقق من جلسة Supabase.");
-      }
-
-      const { data: appUser, error: appUserError } = await supabase
-        .from("app_users")
-        .select("id, auth_user_id, email, full_name, display_name, avatar_url, role")
-        .eq("auth_user_id", authData.user.id)
-        .maybeSingle();
-
-      if (appUserError) throw appUserError;
-      if (!appUser) {
-        throw new Error("حسابك موثّق، لكن ملف اللاعب غير مجهّز في قاعدة البيانات.");
-      }
-
-      return {
-        user: {
-          ...authData.user,
-          ...appUser,
-          id: appUser.id,
-          auth_user_id: authData.user.id,
-          email: authData.user.email || appUser.email,
-          role: appUser.role === "admin" ? "admin" : "user",
-          _authProvider: "supabase",
-        },
-        error: null,
-      };
-    }
-
-    // Legacy path remains unchanged for players who still use Base44.
+    // No token means no session; /me could only answer 401.
     if (!base44.auth.hasToken()) return { user: null, error: null };
     try {
       return { user: await base44.auth.me(), error: null };
@@ -84,18 +48,13 @@ export function AuthProvider({ children }) {
       isLoadingAuth: isPending,
       authError: data?.error ?? (error ? { type: "unknown", message: error.message ?? "Failed to load session" } : null),
       refresh: () => queryClient.fetchQuery({ ...authQuery, staleTime: 0 }),
-      logout: async () => {
-        if (data?.user?._authProvider === "supabase") {
-          const { error: signOutError } = await getSupabase().auth.signOut();
-          if (signOutError) throw signOutError;
-          queryClient.setQueryData(authQuery.queryKey, { user: null, error: null });
-          window.location.assign("/");
-          return;
-        }
+      logout: () => {
         queryClient.setQueryData(authQuery.queryKey, { user: null, error: null });
         base44.auth.logout(window.location.origin);
       },
-      // Keep the established platform-aware login redirect for legacy navigation.
+      // Full-page sign-in: /login with the current page as the way back. A hard
+      // navigation on purpose — on an app served behind the platform login the
+      // platform answers /login itself; an app with its own auth pages serves its /login route.
       navigateToLogin: () => base44.auth.redirectToLogin(currentUrl()),
     }),
     [data, error, isPending, queryClient],
