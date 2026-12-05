@@ -79,3 +79,24 @@ Before switching the existing auth UI:
 5. Keep the existing Base44 auth UI/provider active until login, registration, email confirmation, OAuth, recovery, MFA enrollment/challenge, logout, and protected-route behavior have all been ported and tested.
 
 The staged files `src/lib/SupabaseAuthContext.jsx` and `src/lib/supabase-auth.js` are not wired into the root provider or existing auth pages yet. This is intentional: changing the provider before all auth entry points are migrated would lock out existing users.
+
+
+## Verified-owner hardening and first profile slice
+
+The next additive migration is `migrations/20261205240000_supabase_auth_and_profile_security.sql`.
+
+Apply it after the first two migrations. It:
+- makes the admin predicate require both the server-managed `app_users.role='admin'` and the verified canonical owner email;
+- synchronizes the owner role when Supabase confirms or changes an Auth email;
+- reconciles already-created Auth users;
+- adds own-row RLS for player profiles and read-only own match history;
+- limits client profile writes to `display_name`, `avatar_url`, and `last_seen_at`, while XP, levels, match statistics, streaks, and achievements remain server-managed.
+
+The additive server-function slice is in `src/lib/supabase-profile-fns.js`:
+- `claimSupabaseOwner`
+- `getMySupabaseProfile`
+- `updateMySupabaseProfile`
+
+These functions explicitly use the Supabase request middleware and visitor JWT. They are **not wired into the current root provider, profile page, or admin route yet**. The Base44-backed versions remain active until the rest of the game, room, party, squad, AI, and admin server operations have equivalent Supabase implementations and tests. Do not switch the root auth provider as part of this partial slice.
+
+The profile functions assume the new Supabase identity UUID is the owner key in `player_profiles.user_id`; no Base44 identity mapping or historical data import is performed.
