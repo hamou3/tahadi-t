@@ -125,3 +125,37 @@ This is only the privileged client foundation. Existing Base44 server functions 
 The adapter requires a context produced by `supabaseMiddleware` followed by `requireSupabaseUser`, and verifies that the application identity is linked to the verified Auth UUID. It still bypasses RLS internally. This identity gate is not permission to perform arbitrary entity operations: every server function must preserve its ownership, room membership, host/referee/admin checks and sanitize its response.
 
 **Not yet wired:** game, party, squad, bot, referee, saboteur, chat, profile, and admin functions still use Base44. Do not replace their `db(context)` helpers wholesale until each route has been ported and its authorization and response shape reviewed. The global auth provider remains unchanged.
+
+## Current room/game migration boundary (verified on 2026-12-06)
+
+The Supabase room/game layer is still an additive staging area, not the active gameplay backend.
+
+### Supabase functions that currently exist
+
+- `src/lib/supabase-room-fns.js`
+  - `getSupabaseRoomLobby`: authenticated room-member snapshot with an explicit public player/room projection.
+  - `findSupabaseActiveRoom`: finds a recent waiting/playing room for the verified caller.
+- `src/lib/supabase-chat-fns.js`
+  - Room chat and party chat list/send functions.
+  - Human membership checks exclude bot seats where the legacy data may have a null `is_bot` value.
+- `src/lib/supabase-profile-fns.js`
+  - Own-profile read/update, owner claim, and synchronization of profile changes to the canonical `app_users` identity and that player's seats in waiting rooms.
+
+### Still Base44-backed
+
+The active game route `src/routes/_authed/room.$roomId.jsx` still imports room actions from `game-fns.js`, `bot-fns.js`, and `referee-fns.js`; its live state hook `src/components/game/useRoomState.js` still uses the Base44 client and `getRoomState`. The active room chat component `src/components/game/RoomChat.jsx` still imports `listMessages` and `sendMessage` from `chat-fns.js`.
+
+The core room engine currently contains the following Base44 operations with no equivalent Supabase gameplay implementation wired into the route: room creation/join/leave, team movement/captain assignment, team randomization, challenge preparation/start, answer submission, power usage, round advancement, match finalization/results/progression, bot lifecycle, and referee actions. Party gameplay is also still in `party-fns.js`.
+
+### Required safe cutover order
+
+1. Port room reads/state first, including the complete sanitized state contract used by lobby, round, referee, and results views. Preserve hidden-role and answer secrecy.
+2. Port room mutations as a coordinated server-side set: create/join/leave, host/team management, bot/referee operations, start, submissions, powers, round progression, and match completion. Preserve the existing rules and scoring behavior.
+3. Port room chat and replace the active chat caller only after membership, team scope, message shape, and finished-room read-only behavior match.
+4. Port party gameplay and its chat separately; do not conflate party rooms with standard rooms.
+5. Run behavior and authorization tests for both ordinary players and administrators before changing the root auth provider or removing Base44 dependencies.
+
+**Important product rule:** admin access to question/game management tables is for administrators to inspect and manage content and monitor games. It is not a player-access gate. A normal authenticated player must still be able to create/join/play an available game under the room's normal membership and game rules. Do not require admin privileges to read or play an available challenge.
+
+No gameplay cutover is performed by this documentation update. The Base44 route/provider remain active until the coordinated implementation above is complete.
+
