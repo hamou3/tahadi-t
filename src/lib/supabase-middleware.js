@@ -11,7 +11,7 @@ export const supabaseMiddleware = createMiddleware({ type: "function" })
   .client(async ({ next }) => {
     const { data, error } = await getSupabase().auth.getSession();
     if (error) throw error;
-    const token = data.session?.access_token;
+    const token = /^Bearer\s+(.+)$/i.exec(authorization)?.[1] || null;
     return next({ headers: token ? { "x-supabase-authorization": `Bearer ${token}` } : {} });
   })
   .server(async ({ next }) => {
