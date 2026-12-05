@@ -5,14 +5,51 @@ import { currentUrl } from "@/lib/authReturnTo";
 const SupabaseAuthContext = createContext(null);
 
 /**
- * Supabase-backed auth state, kept separate from the live Base44 provider during
- * the staged migration. Switch the root provider only after auth pages and
- * protected server functions have been ported and tested.
+ * Resolve the Supabase Auth identity into the application's public player shape.
+ * Authorization still comes from app_users.role under RLS; auth metadata is never
+ * treated as an administrator source.
  */
 export function SupabaseAuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [isLoadingAuth, setIsLoadingAuth] = useState(true);
   const [authError, setAuthError] = useState(null);
+
+  const resolveUser = useCallback(async (authUser) => {
+    if (!authUser) {
+      setUser(null);
+      return null;
+    }
+
+    const supabase = getSupabase();
+    const [{ data: appUser, error: appUserError }, { data: profile, error: profileError }] =
+      await Promise.all([
+        supabase
+          .from("app_users")
+          .select("id, auth_user_id, email, full_name, display_name, avatar_url, role")
+          .eq("auth_user_id", authUser.id)
+          .maybeSingle(),
+        supabase
+          .from("player_profiles")
+          .select("display_name, avatar_url, xp, level, matches, wins, losses, draws")
+          .eq("user_id", authUser.id)
+          .maybeSingle(),
+      ]);
+
+    if (appUserError) throw appUserError;
+    if (profileError) throw profileError;
+
+    const resolved = {
+      ...authUser,
+      ...(appUser || {}),
+      ...(profile || {}),
+      id: authUser.id,
+      auth_user_id: authUser.id,
+      email: authUser.email,
+      role: appUser?.role === "admin" ? "admin" : "user",
+    };
+    setUser(resolved);
+    return resolved;
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -24,12 +61,29 @@ export function SupabaseAuthProvider({ children }) {
         const { data, error } = await supabase.auth.getSession();
         if (error) throw error;
         if (!alive) return;
-        setUser(data.session?.user ?? null);
+        await resolveUser(data.session?.user ?? null);
+        if (!alive) return;
         setAuthError(null);
+
         const result = supabase.auth.onAuthStateChange((_event, session) => {
-          if (!alive) return;
-          setUser(session?.user ?? null);
-          setAuthError(null);
+          const authUser = session?.user ?? null;
+          if (!authUser) {
+            if (alive) {
+              setUser(null);
+              setAuthError(null);
+            }
+            return;
+          }
+
+          // Defer database reads until after the auth callback releases its lock.
+          window.setTimeout(() => {
+            if (!alive) return;
+            resolveUser(authUser).catch((error) => {
+              if (alive) {
+                setAuthError({ type: "unknown", message: error?.message || "Failed to load account" });
+              }
+            });
+          }, 0);
         });
         subscription = result.data.subscription;
       } catch (error) {
@@ -44,15 +98,14 @@ export function SupabaseAuthProvider({ children }) {
       alive = false;
       subscription?.unsubscribe();
     };
-  }, []);
+  }, [resolveUser]);
 
   const refresh = useCallback(async () => {
     const { data, error } = await getSupabase().auth.getUser();
     if (error) throw error;
-    setUser(data.user ?? null);
     setAuthError(null);
-    return data.user ?? null;
-  }, []);
+    return resolveUser(data.user ?? null);
+  }, [resolveUser]);
 
   const logout = useCallback(async () => {
     const { error } = await getSupabase().auth.signOut();
