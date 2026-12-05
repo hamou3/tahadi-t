@@ -220,6 +220,26 @@ create table if not exists public.submissions (
   user_id text, player_name text, challenge_id text, answer text, is_correct boolean not null, elapsed_sec numeric, penalty_sec numeric
 );
 
+-- Relational integrity. NOT VALID preserves import compatibility while enforcing new writes.
+alter table public.challenge_solutions add constraint challenge_solutions_challenge_fk foreign key (challenge_id) references public.challenges(id) on delete cascade not valid;
+alter table public.daily_attempts add constraint daily_attempts_challenge_fk foreign key (challenge_id) references public.challenges(id) on delete restrict not valid;
+alter table public.daily_challenges add constraint daily_challenges_challenge_fk foreign key (challenge_id) references public.challenges(id) on delete restrict not valid;
+alter table public.room_players add constraint room_players_room_fk foreign key (room_id) references public.rooms(id) on delete cascade not valid;
+alter table public.room_messages add constraint room_messages_room_fk foreign key (room_id) references public.rooms(id) on delete cascade not valid;
+alter table public.match_events add constraint match_events_room_fk foreign key (room_id) references public.rooms(id) on delete cascade not valid;
+alter table public.match_results add constraint match_results_room_fk foreign key (room_id) references public.rooms(id) on delete cascade not valid;
+alter table public.player_matches add constraint player_matches_room_fk foreign key (room_id) references public.rooms(id) on delete cascade not valid;
+alter table public.power_uses add constraint power_uses_room_fk foreign key (room_id) references public.rooms(id) on delete cascade not valid;
+alter table public.sabotages add constraint sabotages_room_fk foreign key (room_id) references public.rooms(id) on delete cascade not valid;
+alter table public.saboteur_votes add constraint saboteur_votes_room_fk foreign key (room_id) references public.rooms(id) on delete cascade not valid;
+alter table public.submissions add constraint submissions_room_fk foreign key (room_id) references public.rooms(id) on delete cascade not valid;
+alter table public.party_players add constraint party_players_party_fk foreign key (party_id) references public.party_rooms(id) on delete cascade not valid;
+alter table public.party_turns add constraint party_turns_party_fk foreign key (party_id) references public.party_rooms(id) on delete cascade not valid;
+alter table public.party_guesses add constraint party_guesses_party_fk foreign key (party_id) references public.party_rooms(id) on delete cascade not valid;
+alter table public.party_guesses add constraint party_guesses_turn_fk foreign key (turn_id) references public.party_turns(id) on delete cascade not valid;
+alter table public.party_messages add constraint party_messages_party_fk foreign key (party_id) references public.party_rooms(id) on delete cascade not valid;
+alter table public.squad_invites add constraint squad_invites_squad_fk foreign key (squad_id) references public.squads(id) on delete cascade not valid;
+
 -- Fast lookups and uniqueness constraints used by room codes, profiles, and replay protection.
 create unique index if not exists rooms_code_key on public.rooms(code);
 create unique index if not exists party_rooms_code_key on public.party_rooms(code);
@@ -248,7 +268,21 @@ begin
 end;
 $$;
 
-do $$
+-- Admin status is read from the server-managed app_users record, never user-editable metadata.
+create or replace function public.is_app_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $
+  select exists (
+    select 1 from public.app_users u
+    where u.auth_user_id = auth.uid() and u.role = 'admin'
+  );
+$;
+
+do $
 declare t text;
 begin
   foreach t in array array[
