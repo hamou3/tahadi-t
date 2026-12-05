@@ -116,3 +116,12 @@ The profile functions assume the new Supabase identity UUID is the owner key in 
 The current auth bootstrap creates `app_users.id = auth.users.id::text`, and the profile migration keys new `player_profiles.user_id` values to that same UUID string. This is the canonical app identity for newly registered Supabase users. Keep the separate `auth_user_id` relation for verified authentication; do not trust a client-supplied user ID.
 
 This is only the privileged client foundation. Existing Base44 server functions and the global Base44 auth provider remain active. No game function has been switched, and no production cutover is implied by this file.
+
+
+## Base44 Entity compatibility surface (staged)
+
+`src/lib/supabase-entity-adapter.server.js` maps all 26 legacy entity names to Supabase tables and implements the methods used by current server functions: `filter`, `list`, `get`, `create`, `update`, `delete`, `bulkCreate`, `bulkUpdate`, and `deleteMany`. It supports the filter operators found in the app, including `$in` and scalar comparisons.
+
+The adapter requires a context produced by `supabaseMiddleware` followed by `requireSupabaseUser`, and verifies that the application identity is linked to the verified Auth UUID. It still bypasses RLS internally. This identity gate is not permission to perform arbitrary entity operations: every server function must preserve its ownership, room membership, host/referee/admin checks and sanitize its response.
+
+**Not yet wired:** game, party, squad, bot, referee, saboteur, chat, profile, and admin functions still use Base44. Do not replace their `db(context)` helpers wholesale until each route has been ported and its authorization and response shape reviewed. The global auth provider remains unchanged.
