@@ -25,7 +25,7 @@ async function getRoomMember(client, roomId, userId) {
     .select("id,user_id,name,avatar_url,team,is_bot")
     .eq("room_id", roomId)
     .eq("user_id", userId)
-    .eq("is_bot", false)
+    .or("is_bot.is.null,is_bot.eq.false")
     .limit(1)
     .maybeSingle();
   if (error) throw error;
@@ -112,7 +112,7 @@ export const listSupabasePartyMessages = createServerFn({ method: "POST" })
     const [{ data: party, error: partyError }, { data: member, error: memberError }] = await Promise.all([
       client.from("party_rooms").select("id").eq("id", data.partyId).maybeSingle(),
       client.from("party_players").select("id,user_id,name,team,is_bot")
-        .eq("party_id", data.partyId).eq("user_id", context.user.id).eq("is_bot", false).limit(1).maybeSingle(),
+        .eq("party_id", data.partyId).eq("user_id", context.user.id).or("is_bot.is.null,is_bot.eq.false").limit(1).maybeSingle(),
     ]);
     if (partyError) throw partyError;
     if (memberError) throw memberError;
@@ -151,7 +151,7 @@ export const sendSupabasePartyMessage = createServerFn({ method: "POST" })
     const [{ data: party, error: partyError }, { data: member, error: memberError }] = await Promise.all([
       client.from("party_rooms").select("id,status").eq("id", data.partyId).maybeSingle(),
       client.from("party_players").select("id,user_id,name,team,is_bot")
-        .eq("party_id", data.partyId).eq("user_id", context.user.id).eq("is_bot", false).limit(1).maybeSingle(),
+        .eq("party_id", data.partyId).eq("user_id", context.user.id).or("is_bot.is.null,is_bot.eq.false").limit(1).maybeSingle(),
     ]);
     if (partyError) throw partyError;
     if (memberError) throw memberError;
@@ -162,7 +162,7 @@ export const sendSupabasePartyMessage = createServerFn({ method: "POST" })
       return { ok: false, error: "لست في فريق بعد." };
     }
 
-    const text = data.text.replace(/\\s+/g, " ").trim().slice(0, 140);
+    const text = data.text.replace(/\s+/g, " ").trim().slice(0, 140);
     if (!text) return { ok: false, error: "اكتب رسالة الأول." };
     const { error } = await client.from("party_messages").insert({
       party_id: data.partyId,
