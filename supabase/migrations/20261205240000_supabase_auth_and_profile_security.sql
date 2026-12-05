@@ -57,6 +57,17 @@ create trigger on_auth_user_owner_sync_tahadi
 after insert or update of email, email_confirmed_at on auth.users
 for each row execute function public.handle_new_auth_user();
 
+-- Reconcile rows that already existed before this hardening migration was run.
+update public.app_users u
+set role = case
+  when lower(coalesce(au.email, '')) = 'yujiohh123@gmail.com'
+   and au.email_confirmed_at is not null then 'admin'
+  else 'user'
+end,
+email = au.email
+from auth.users au
+where au.id = u.auth_user_id;
+
 -- Player profile rows are keyed to the authenticated Supabase UUID stored as text.
 -- Players may create/read their own profile and edit only presentation fields.
 alter table public.player_profiles enable row level security;
