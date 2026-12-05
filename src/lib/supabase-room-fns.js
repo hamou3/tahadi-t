@@ -25,7 +25,7 @@ export const getSupabaseRoomLobby = createServerFn({ method: "POST" })
 
     const { data: players, error: playersError } = await client
       .from("room_players")
-      .select("id,user_id,name,avatar_url,team,slot,is_host,is_captain,is_referee,is_bot,joined_at")
+      .select("id,user_id,name,avatar_url,team,slot,is_host,is_captain,is_referee,is_bot,bot_level,bot_avatar,bot_style,last_seen,joined_at")
       .eq("room_id", room.id)
       .order("joined_at", { ascending: true });
 
@@ -45,9 +45,15 @@ export const getSupabaseRoomLobby = createServerFn({ method: "POST" })
         timerMode: room.timer_mode === "open" ? "open" : "timed",
         powersEnabled: !!room.powers_enabled,
         allowedPowers: Array.isArray(room.allowed_powers) ? room.allowed_powers : [],
+        saboteurEnabled: !!room.saboteur_enabled,
         refereeEnabled: !!room.referee_enabled,
-        teamAName: room.team_a_name || "",
-        teamBName: room.team_b_name || "",
+        refereeName: "",
+        teamNames: {
+          A: String(room.team_a_name || "").trim() || "الفريق البنفسجي",
+          B: String(room.team_b_name || "").trim() || "الفريق الأزرق",
+        },
+        teamSquads: { A: room.team_a_squad_id || "", B: room.team_b_squad_id || "" },
+        namingTeam: "",
         syncTick: Number(room.sync_tick || 0),
         lastActivity: room.last_activity || null,
         finishedAt: room.finished_at || null,
@@ -63,9 +69,28 @@ export const getSupabaseRoomLobby = createServerFn({ method: "POST" })
         isCaptain: !!player.is_captain,
         isReferee: !!player.is_referee,
         isBot: !!player.is_bot,
+        botLevel: player.bot_level || "",
+        botAvatar: player.bot_avatar || "",
+        botStyle: player.bot_style || "",
+        isMe: player.user_id === context.user.id,
+        online: !!player.is_bot || player.user_id === context.user.id ||
+          (!!player.last_seen && Date.now() - new Date(player.last_seen).getTime() < 15000),
         joinedAt: player.joined_at || null,
       })),
     };
+    const referee = (players || []).find((player) => player.is_referee);
+    const teamA = (players || []).filter((player) =>
+      player.team === "A" && !player.is_bot && !player.is_referee
+    ).sort((a, b) => new Date(a.joined_at || 0).getTime() - new Date(b.joined_at || 0).getTime());
+    const teamB = (players || []).filter((player) =>
+      player.team === "B" && !player.is_bot && !player.is_referee
+    ).sort((a, b) => new Date(a.joined_at || 0).getTime() - new Date(b.joined_at || 0).getTime());
+    state.room.refereeName = referee?.name || "";
+    if (room.status === "waiting") {
+      if (!room.team_a_squad_id && teamA[0]?.user_id === context.user.id) state.room.namingTeam = "A";
+      if (!room.team_b_squad_id && teamB[0]?.user_id === context.user.id) state.room.namingTeam = "B";
+    }
+
   });
 
 
