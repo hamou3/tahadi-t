@@ -100,3 +100,5 @@ The additive server-function slice is in `src/lib/supabase-profile-fns.js`:
 These functions explicitly use the Supabase request middleware and visitor JWT. They are **not wired into the current root provider, profile page, or admin route yet**. The Base44-backed versions remain active until the rest of the game, room, party, squad, AI, and admin server operations have equivalent Supabase implementations and tests. Do not switch the root auth provider as part of this partial slice.
 
 The profile functions assume the new Supabase identity UUID is the owner key in `player_profiles.user_id`; no Base44 identity mapping or historical data import is performed.
+
+- `src/lib/SupabaseAuthContext.jsx` now resolves a Supabase session into the app-facing user shape by reading the caller's own `app_users` and `player_profiles` rows. It never trusts auth metadata for the admin role. This provider remains staged and is not yet mounted by `src/routes/__root.jsx`.
