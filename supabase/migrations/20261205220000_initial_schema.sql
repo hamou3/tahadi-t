@@ -299,20 +299,6 @@ begin
   end loop;
 end $$;
 
--- Admin status is read from the server-managed app_users record, never user-editable metadata.
-create or replace function public.is_app_admin()
-returns boolean
-language sql
-stable
-security definer
-set search_path = public
-as $$
-  select exists (
-    select 1 from public.app_users u
-    where u.auth_user_id = auth.uid() and u.role = 'admin'
-  );
-$$;
-
 -- A new Supabase Auth account gets a matching application user row.
 -- Legacy Base44 users will be linked explicitly during the account migration.
 create or replace function public.handle_new_auth_user()
