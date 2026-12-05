@@ -275,14 +275,14 @@ language sql
 stable
 security definer
 set search_path = public
-as $
+as $fn$
   select exists (
     select 1 from public.app_users u
     where u.auth_user_id = auth.uid() and u.role = 'admin'
   );
-$;
+$fn$;
 
-do $
+do $block$
 declare t text;
 begin
   foreach t in array array[
@@ -297,7 +297,7 @@ begin
     execute format('drop policy if exists admin_all on public.%I', t);
     execute format('create policy admin_all on public.%I for all to authenticated using (public.is_app_admin()) with check (public.is_app_admin())', t);
   end loop;
-end $$;
+end $block$;
 
 -- A new Supabase Auth account gets a matching application user row.
 -- Legacy Base44 users will be linked explicitly during the account migration.
