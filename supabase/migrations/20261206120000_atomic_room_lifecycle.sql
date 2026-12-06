@@ -193,6 +193,14 @@ begin
     return jsonb_build_object('ok', false, 'error', 'أنت في مباراة جارية. أكملها أولاً قبل الانضمام لغرفة جديدة.');
   end if;
 
+  -- Check target capacity before releasing any previous waiting-room seat.
+  -- A failed join must leave the caller's existing room untouched.
+  v_capacity := coalesce(v_room.team_size, 2)::integer * 2 + case when coalesce(v_room.referee_enabled, false) then 1 else 0 end;
+  select count(*) into v_roster_count from public.room_players where room_id = v_room_id;
+  if v_roster_count >= v_capacity then
+    return jsonb_build_object('ok', false, 'error', 'الغرفة ممتلئة بالكامل.');
+  end if;
+
   -- Release old waiting-room seats atomically; hosting a waiting room closes it.
   for v_seat in
     select rp.id as player_id, rp.room_id, rp.is_host, r.status
@@ -213,12 +221,6 @@ begin
     end if;
   end loop;
 
-  v_capacity := coalesce(v_room.team_size, 2)::integer * 2 + case when coalesce(v_room.referee_enabled, false) then 1 else 0 end;
-  select count(*) into v_roster_count from public.room_players where room_id = v_room_id;
-  if v_roster_count >= v_capacity then
-    return jsonb_build_object('ok', false, 'error', 'الغرفة ممتلئة بالكامل.');
-  end if;
-
   -- Preserve squad placement: join a teammate's team when that team has a free player slot.
   select s.* into v_squad
     from public.squads s
@@ -234,8 +236,7 @@ begin
           and coalesce(v_squad.member_ids, '[]'::jsonb) ? rp.user_id
      )
        and (select count(*) from public.room_players rp
-             where rp.room_id = v_room_id and rp.team = candidate.team
-               and not coalesce(rp.is_bot, false) and not coalesce(rp.is_referee, false))
+             where rp.room_id = v_room_id and rp.team = candidate.team)
            < coalesce(v_room.team_size, 2)
      order by candidate.team
      limit 1;
