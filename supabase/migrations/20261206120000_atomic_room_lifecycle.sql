@@ -266,7 +266,7 @@ begin
    where id = v_room_id;
 
   -- Keep automatic squad names when at least two seated teammates belong to a squad.
-  if not nullif(v_room.team_a_squad_id, '') then
+  if nullif(v_room.team_a_squad_id, '') is not null then
     null;
   else
     select s.* into v_squad_a
@@ -281,7 +281,7 @@ begin
     end if;
   end if;
 
-  if not nullif(v_room.team_b_squad_id, '') then
+  if nullif(v_room.team_b_squad_id, '') is not null then
     null;
   else
     select s.* into v_squad_b
