@@ -582,143 +582,55 @@ export const createSupabaseRoom = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const actor = getVerifiedSupabaseActor(context);
     const client = createSupabaseAdminClient();
-    const busy = await releaseSupabaseOtherRooms(client, actor.id);
-    if (busy) return { ok: false, error: "أنت في مباراة جارية. أكملها أولاً قبل إنشاء غرفة جديدة." };
-    let code = "";
-    for (let attempt = 0; attempt < 12; attempt += 1) {
-      const candidate = String(Math.floor(100000 + Math.random() * 900000));
-      const { data: existing, error } = await client.from("rooms").select("id").eq("code", candidate).limit(1);
-      if (error) throw error;
-      if (!existing?.length) { code = candidate; break; }
-    }
-    if (!code) return { ok: false, error: "تعذّر إنشاء كود غرفة الآن. حاول مرة أخرى." };
     const name = cleanSupabaseNickname(data.nickname, actor.display_name || actor.full_name || actor.email || "لاعب");
-    const now = new Date().toISOString(), allowed = data.powersEnabled ? (data.allowedPowers || []) : [];
-    const { data: room, error: roomError } = await client.from("rooms").insert({
-      code, status: "waiting", team_size: data.teamSize, rounds: data.rounds ?? 5,
-      players_count: 1, current_round: 0, total_rounds: 0, challenge_ids: [],
-      round_started_at: null, round_duration_sec: 0, timer_mode: data.timerMode === "open" ? "open" : "timed",
-      powers_enabled: !!data.powersEnabled && allowed.length > 0, allowed_powers: allowed,
-      saboteur_enabled: !!data.saboteurEnabled, saboteur_user_id: "", saboteur_revealed: false,
-      saboteur_caught: false, saboteur_rewarded: false, referee_enabled: !!data.refereeEnabled,
-      referee_player_id: "", referee_user_id: "", sync_tick: 1, last_activity: now,
-    }).select("*").single();
-    if (roomError) {
-      if (roomError.code === "23505") return { ok: false, error: "كود الغرفة اتولد بالتزامن. حاول مرة أخرى." };
-      throw roomError;
-    }
-    const { data: hostSeat, error: seatError } = await client.from("room_players").insert({
-      room_id: room.id, user_id: actor.id, name, avatar_url: actor.avatar_url || "",
-      team: "none", slot: 0, is_host: true, is_captain: false, is_referee: !!data.refereeEnabled,
-      last_seen: now, joined_at: now,
-    }).select("id").single();
-    if (seatError) {
-      await client.from("rooms").delete().eq("id", room.id);
-      throw seatError;
-    }
-    if (data.refereeEnabled) {
-      const { error: updateError } = await client.from("rooms").update({
-        referee_player_id: hostSeat.id, referee_user_id: actor.id,
-      }).eq("id", room.id);
-      if (updateError) throw updateError;
-      const { error: eventError } = await client.from("match_events").insert({
-        room_id: room.id, kind: "referee", message: name + " حكم المباراة",
-        actor_user_id: actor.id, actor_name: name, team: "none",
-      });
-      if (eventError) throw eventError;
-    }
-    return { ok: true, roomId: room.id, code };
+    const allowed = data.powersEnabled ? (data.allowedPowers || []) : [];
+    const { data: result, error } = await client.rpc("tahadi_create_room_atomic", {
+      p_user_id: actor.id,
+      p_name: name,
+      p_avatar_url: actor.avatar_url || "",
+      p_team_size: data.teamSize,
+      p_rounds: data.rounds ?? 5,
+      p_powers_enabled: !!data.powersEnabled,
+      p_allowed_powers: allowed,
+      p_saboteur_enabled: !!data.saboteurEnabled,
+      p_timer_mode: data.timerMode === "open" ? "open" : "timed",
+      p_referee_enabled: !!data.refereeEnabled,
+    });
+    if (error) throw error;
+    return result;
   });
 
 export const joinSupabaseRoom = createServerFn({ method: "POST" })
   .middleware(requireSupabaseSession)
   .validator(z.object({ code: z.string().trim().min(1).max(12), nickname: z.string().max(24).optional() }))
   .handler(async ({ data, context }) => {
-    const actor = getVerifiedSupabaseActor(context), client = createSupabaseAdminClient();
+    const actor = getVerifiedSupabaseActor(context);
     const code = String(data.code || "").replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[^0-9]/g, "");
     if (code.length !== 6) return { ok: false, error: "كود الغرفة يتكوّن من ٦ أرقام." };
-    const { data: room, error: roomError } = await client.from("rooms")
-      .select("*").eq("code", code).eq("status", "waiting").maybeSingle();
-    if (roomError) throw roomError;
-    if (!room) return { ok: false, error: "لا توجد غرفة مفتوحة بهذا الكود." };
-    const { data: players, error: playersError } = await client.from("room_players")
-      .select("id,user_id,name,team,slot,is_host,is_captain,is_referee,is_bot,joined_at")
-      .eq("room_id", room.id).order("joined_at", { ascending: true });
-    if (playersError) throw playersError;
-    const roster = players || [];
-    if (roster.some((p) => p.user_id === actor.id)) return { ok: true, roomId: room.id };
-    const capacity = Number(room.team_size || 2) * 2 + (room.referee_enabled ? 1 : 0);
-    if (roster.length >= capacity) return { ok: false, error: "الغرفة ممتلئة بالكامل." };
-    const busy = await releaseSupabaseOtherRooms(client, actor.id);
-    if (busy && busy.id !== room.id) return { ok: false, error: "أنت في مباراة جارية. أكملها أولاً قبل الانضمام لغرفة جديدة." };
-    const { data: squads, error: squadError } = await client.from("squads")
-      .select("member_ids").order("created_date", { ascending: false }).limit(100);
-    if (squadError) throw squadError;
-    const squad = (squads || []).find((entry) => (Array.isArray(entry.member_ids) ? entry.member_ids : []).includes(actor.id));
-    let team = "none";
-    if (squad) {
-      const mates = roster.filter((p) => (squad.member_ids || []).includes(p.user_id) && ["A", "B"].includes(p.team));
-      team = ["A", "B"].find((candidate) =>
-        mates.some((p) => p.team === candidate) && roster.filter((p) => p.team === candidate).length < Number(room.team_size || 2)
-      ) || "none";
-    }
-    const now = new Date().toISOString();
     const name = cleanSupabaseNickname(data.nickname, actor.display_name || actor.full_name || actor.email || "لاعب");
-    const { data: joined, error: joinError } = await client.from("room_players").insert({
-      room_id: room.id, user_id: actor.id, name, avatar_url: actor.avatar_url || "",
-      team, slot: 0, is_host: false, is_captain: false, last_seen: now, joined_at: now,
-    }).select("id,team").single();
-    if (joinError) {
-      if (joinError.code === "23505") return { ok: true, roomId: room.id };
-      throw joinError;
-    }
-    const updated = [...roster, joined];
-    const counters = { A: 0, B: 0 };
-    for (const player of updated) {
-      const slot = ["A", "B"].includes(player.team) ? ++counters[player.team] : 0;
-      const { error } = await client.from("room_players").update({ slot }).eq("id", player.id).eq("room_id", room.id);
-      if (error) throw error;
-    }
-    const { error: updateError } = await client.from("rooms").update({
-      players_count: updated.length, sync_tick: Number(room.sync_tick || 0) + 1, last_activity: now,
-    }).eq("id", room.id);
-    if (updateError) throw updateError;
-    await maybeApplySupabaseSquadNames(client, room, [...roster, { ...joined, user_id: actor.id, is_bot: false, is_referee: false }]);
-    return { ok: true, roomId: room.id };
+    const client = createSupabaseAdminClient();
+    const { data: result, error } = await client.rpc("tahadi_join_room_atomic", {
+      p_user_id: actor.id,
+      p_code: code,
+      p_name: name,
+      p_avatar_url: actor.avatar_url || "",
+    });
+    if (error) throw error;
+    return result;
   });
 
 export const leaveSupabaseRoom = createServerFn({ method: "POST" })
   .middleware(requireSupabaseSession)
   .validator(z.object({ roomId: z.string().trim().min(1).max(128) }))
   .handler(async ({ data, context }) => {
-    const actor = getVerifiedSupabaseActor(context), client = createSupabaseAdminClient();
-    const { data: room, error: roomError } = await client.from("rooms").select("*").eq("id", data.roomId).maybeSingle();
-    if (roomError) throw roomError;
-    if (!room) return { ok: true };
-    const { data: players, error: playersError } = await client.from("room_players")
-      .select("id,user_id,name,is_host,is_referee,is_bot,joined_at").eq("room_id", room.id).order("joined_at", { ascending: true });
-    if (playersError) throw playersError;
-    const roster = players || [], me = roster.find((p) => p.user_id === actor.id);
-    if (!me) return { ok: true };
-    const humansLeft = roster.filter((p) => p.id !== me.id && !p.is_bot && !p.is_referee);
-    if (me.is_host) {
-      if (room.status !== "playing" || !humansLeft.length) {
-        await closeSupabaseRoomRecords(client, room.id);
-        return { ok: true, closed: true };
-      }
-      const { error } = await client.from("room_players").update({ is_host: true }).eq("id", humansLeft[0].id);
-      if (error) throw error;
-    }
-    const { error: deleteError } = await client.from("room_players").delete().eq("id", me.id);
-    if (deleteError) throw deleteError;
-    const patch = {
-      players_count: Math.max(0, roster.length - 1), sync_tick: Number(room.sync_tick || 0) + 1,
-      last_activity: new Date().toISOString(),
-    };
-    if (me.is_referee) Object.assign(patch, { referee_enabled: false, referee_player_id: "", referee_user_id: "" });
-    const { error: updateError } = await client.from("rooms").update(patch).eq("id", room.id);
-    if (updateError) throw updateError;
-    return { ok: true };
+    const actor = getVerifiedSupabaseActor(context);
+    const client = createSupabaseAdminClient();
+    const { data: result, error } = await client.rpc("tahadi_leave_room_atomic", {
+      p_user_id: actor.id,
+      p_room_id: data.roomId,
+    });
+    if (error) throw error;
+    return result;
   });
 
 
