@@ -45,7 +45,7 @@ begin
   v_failed := public.tahadi_join_room_atomic('ci-player-d', v_room_code, 'Player D', '');
   if coalesce((v_failed->>'ok')::boolean, true) is not false then raise exception 'Full-room join unexpectedly succeeded: %', v_failed; end if;
   select room_id into v_player_room from public.room_players where user_id = 'ci-player-d';
-  if v_player_room <> v_other_room_id then raise exception 'Failed join released the previous seat'; end if;
+  if v_player_room is distinct from v_other_room_id then raise exception 'Failed join released the previous seat'; end if;
 
   -- A successful move between waiting rooms releases the old seat in the same transaction.
   v_joined := public.tahadi_join_room_atomic('ci-player-c', v_other_code, 'Player C', '');
