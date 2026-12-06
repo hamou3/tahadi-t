@@ -507,69 +507,6 @@ function cleanSupabaseNickname(value, fallback) {
   return name.length >= 2 ? name : String(fallback || "لاعب").slice(0, 20);
 }
 
-async function closeSupabaseRoomRecords(client, roomId) {
-  for (const table of ["room_players", "submissions", "match_results", "match_events", "power_uses", "sabotages", "saboteur_votes", "room_messages"]) {
-    const { error } = await client.from(table).delete().eq("room_id", roomId);
-    if (error && error.code !== "42P01") throw error;
-  }
-  const { error } = await client.from("rooms").delete().eq("id", roomId);
-  if (error) throw error;
-}
-
-async function releaseSupabaseOtherRooms(client, userId) {
-  const { data: seats, error: seatError } = await client.from("room_players")
-    .select("id,room_id,is_host").eq("user_id", userId);
-  if (seatError) throw seatError;
-  for (const seat of seats || []) {
-    const { data: room, error } = await client.from("rooms").select("*").eq("id", seat.room_id).maybeSingle();
-    if (error) throw error;
-    if (!room) {
-      const { error: cleanupError } = await client.from("room_players").delete().eq("id", seat.id);
-      if (cleanupError) throw cleanupError;
-    } else if (room.status === "playing") return room;
-    else if (room.status === "waiting") {
-      if (seat.is_host) await closeSupabaseRoomRecords(client, room.id);
-      else {
-        const { error: deleteError } = await client.from("room_players").delete().eq("id", seat.id);
-        if (deleteError) throw deleteError;
-        const { count, error: countError } = await client.from("room_players")
-          .select("id", { count: "exact", head: true }).eq("room_id", room.id);
-        if (countError) throw countError;
-        const { error: updateError } = await client.from("rooms").update({
-          players_count: count || 0, sync_tick: Number(room.sync_tick || 0) + 1,
-          last_activity: new Date().toISOString(),
-        }).eq("id", room.id);
-        if (updateError) throw updateError;
-      }
-    }
-  }
-  return null;
-}
-
-async function maybeApplySupabaseSquadNames(client, room, players) {
-  const seated = players.filter((p) => !p.is_bot && !p.is_referee && ["A", "B"].includes(p.team));
-  if (seated.length < 2) return;
-  const { data: squads, error } = await client.from("squads").select("id,name,member_ids")
-    .order("created_date", { ascending: false }).limit(100);
-  if (error) throw error;
-  const patch = {};
-  for (const team of ["A", "B"]) {
-    if (team === "A" ? room.team_a_squad_id : room.team_b_squad_id) continue;
-    const members = seated.filter((p) => p.team === team);
-    const match = (squads || []).find((squad) =>
-      members.filter((p) => (Array.isArray(squad.member_ids) ? squad.member_ids : []).includes(p.user_id)).length >= 2
-    );
-    if (match) {
-      patch[team === "A" ? "team_a_squad_id" : "team_b_squad_id"] = match.id;
-      patch[team === "A" ? "team_a_name" : "team_b_name"] = match.name;
-    }
-  }
-  if (Object.keys(patch).length) {
-    const { error: updateError } = await client.from("rooms").update(patch).eq("id", room.id);
-    if (updateError) throw updateError;
-  }
-}
-
 export const createSupabaseRoom = createServerFn({ method: "POST" })
   .middleware(requireSupabaseSession)
   .validator(z.object({
