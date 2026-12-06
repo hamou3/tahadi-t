@@ -76,5 +76,11 @@ jobs:
             echo "Applying $migration"
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"
           done
+      - name: Grant disposable CI role access for RPC assertions
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          grant all privileges on all tables in schema public to service_role;
+          grant all privileges on all sequences in schema public to service_role;
+          SQL
       - name: Test atomic room lifecycle RPCs
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/atomic_room_lifecycle.sql
