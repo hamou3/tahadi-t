@@ -248,12 +248,10 @@ export const getSupabaseRoomState = createServerFn({ method: "POST" })
         .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
         .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
         .replace(/[أإآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه");
-      const hintText = hint?.effect || (solution?.note
-        ? String(solution.note).trim().slice(0, 200)
-        : answer ? "الإجابة تتكوّن من " + answer.length + " حرفاً." : "");
-      const revealText = reveal?.effect || (answer
-        ? "الإجابة تبدأ بـ «" + Array.from(answer)[0] + "» وعدد أحرفها " + answer.length + "."
-        : "");
+      // Never derive clues from the private solution unless the matching power
+      // was actually used. The stored effect is written by the authorized power action.
+      const hintText = hint?.effect || "";
+      const revealText = reveal?.effect || "";
       state.round = challenge ? {
         index: roundIndex, total: Number(room.total_rounds || 0), title: challenge.title,
         type: challenge.type, prompt: challenge.prompt, pieceType: challenge.piece_type || "text",
